@@ -1615,7 +1615,7 @@ SCENES.fishing = {
     block(2, 14, 14, 16, true); block(W - 24, 20, 14, 22, true);
     g.globalAlpha = 0.5;
     for (const f of S.fish) {                          // 魚影（越值錢越大）
-      const x = f.x * W, y = f.y * H, s = 6 + FISH[f.id][2] * 2;
+      const x = f.x * W, y = f.y * H, s = fishShadow(f.id);
       E(x, y, s, s * 0.45, '#2f4c5a');
       for (let i = 0; i < s * 0.7; i++) R(x - f.dir * (s + i) - (f.dir > 0 ? 0 : 0), y - i * 0.6 + Math.sin(T * 8 + f.v * 90) * 1, 1, i * 1.2 + 1, '#2f4c5a');
     }
@@ -2266,7 +2266,7 @@ const MRT = [['city', '淡江之城'], ['daan', '大安'], ['main', '台北車�
 const MRT_PRICE = { city: 2, daan: 2, main: 3, shilin: 3, xingtian: 4, banqiao: 4, cailiao: 5, zoo: 5, ntuh: 6, songshan: 6, tamsui: 7 };
 const HSR = [['keelung', '基隆', 6], ['tainan', '台南', 10]];
 const AIR = [['penghu', '澎湖', 12], ['lyudao', '綠島', 12]];
-const placeName = id => ({ mt: '解憂山', forest: '村莊樹林', tku: '淡江大學' }[id]) || [...MRT, ...HSR, ...AIR].find(p => p[0] === id)[1];
+let placeName = id => ({ mt: '解憂山', forest: '村莊樹林', tku: '淡江大學' }[id]) || [...MRT, ...HSR, ...AIR].find(p => p[0] === id)[1];
 
 const task = (kind, title, reward, theme) => ({ kind, title, reward, theme });
 function B(id, name, style, col, onEnter) { return { id, name, style, col, act: onEnter }; }
@@ -2912,6 +2912,1348 @@ HELP.push(
   ['村莊交易與樹林', '村民可以用金幣、木頭、礦石互相交換。鐵匠用 3 礦石換一把斧頭，到村莊上方的樹林砍樹，每棵得 ' + TREE_WOOD + ' 木頭。斧頭砍 ' + AXE_USES + ' 棵就壞掉。'],
   ['捷運與高鐵', '淡江之城海邊的出貨口可以出貨、買捷運票，旁邊是捷運口。每一站都要先在售票口買票。台北車站可以轉高鐵（基隆、台南）或飛機（澎湖、綠島）。'],
   ['各站任務', '點建築物進去玩任務，可以一直重複玩。獎勵有金幣、礦石、鑽石和紅色藥水；醫院的金幣是兩倍。鑽石和藥水可以出貨換金幣。']
+);
+
+/* =========================================================
+   第五版：音樂音效、室內走動與電梯、各站新場景
+   ========================================================= */
+Object.assign(store, { mute: false, seeds: { carrot: 0, cabbage: 0, tomato: 0, corn: 0 }, garden: [], kidPass: false });
+
+/* ---------- 背景音樂與音效（原創旋律，即時合成，不需音檔） ---------- */
+let AC = null, master = null, musicStep = 0, musicNext = 0;
+const NOTE = n => 440 * Math.pow(2, (n - 69) / 12);
+const CHORDS = [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62], [52, 55, 59], [57, 60, 64], [50, 53, 57], [55, 59, 62]];
+const TUNE = [76, 0, 79, 76, 74, 0, 72, 0, 72, 74, 76, 0, 72, 0, 69, 0, 69, 0, 72, 74, 77, 0, 76, 74, 74, 0, 71, 0, 74, 0, 0, 0,
+  79, 0, 76, 0, 71, 74, 76, 0, 76, 0, 81, 79, 76, 0, 72, 0, 74, 77, 0, 76, 74, 0, 69, 0, 71, 0, 74, 0, 72, 0, 0, 0];
+function tone(f, at, dur, type, vol, slide) {
+  const o = AC.createOscillator(), v = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, at); if (slide) o.frequency.exponentialRampToValueAtTime(slide, at + dur);
+  v.gain.setValueAtTime(0.0001, at); v.gain.exponentialRampToValueAtTime(vol, at + Math.min(0.08, dur * 0.25)); v.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  o.connect(v); v.connect(master); o.start(at); o.stop(at + dur + 0.05);
+}
+function musicTick() {
+  if (!AC || AC.state !== 'running') return;
+  const beat = 0.36;
+  if (musicNext < AC.currentTime) musicNext = AC.currentTime + 0.05;
+  while (musicNext < AC.currentTime + 0.8) {
+    if (!store.mute) {
+      const i = musicStep % TUNE.length, ch = CHORDS[Math.floor(i / 8) % CHORDS.length];
+      if (i % 8 === 0) { ch.forEach(n => tone(NOTE(n), musicNext, beat * 7.6, 'sine', 0.022)); tone(NOTE(ch[0] - 12), musicNext, beat * 3.6, 'triangle', 0.035); }
+      if (i % 8 === 4) tone(NOTE(ch[2] - 12), musicNext, beat * 3.4, 'triangle', 0.028);
+      if (i % 2 === 1) tone(NOTE(ch[(i >> 1) % 3] + 12), musicNext, beat * 0.9, 'sine', 0.012);
+      if (TUNE[i]) tone(NOTE(TUNE[i]), musicNext, beat * 1.7, 'triangle', 0.04);
+    }
+    musicStep++; musicNext += beat;
+  }
+}
+function audioStart() {
+  const K = window.AudioContext || window.webkitAudioContext; if (!K) return;
+  if (!AC) { AC = new K(); master = AC.createGain(); master.gain.value = 0.9; master.connect(AC.destination); setInterval(musicTick, 200); }
+  if (AC.state === 'suspended' && !document.hidden) AC.resume();
+}
+function sfx(name) {
+  if (!AC || store.mute || AC.state !== 'running') return;
+  const t = AC.currentTime, seq = (ns, gap, type, vol) => ns.forEach((n, i) => tone(NOTE(n), t + i * gap, gap * 2.2, type || 'triangle', vol || 0.09));
+  if (name === 'tap') tone(660, t, 0.07, 'sine', 0.07, 880);
+  else if (name === 'coin') seq([83, 88], 0.07, 'square', 0.035);
+  else if (name === 'get') seq([72, 76, 79], 0.07);
+  else if (name === 'pay') seq([76, 71], 0.08);
+  else if (name === 'win') seq([72, 76, 79, 84, 79, 84], 0.11);
+  else if (name === 'chop') { tone(180, t, 0.16, 'square', 0.1, 60); tone(140, t + 0.22, 0.2, 'square', 0.08, 50); }
+  else if (name === 'ding') seq([84, 80], 0.22, 'sine', 0.12);
+  else if (name === 'bell') { tone(NOTE(79), t, 1.6, 'sine', 0.12); tone(NOTE(91), t, 1.1, 'sine', 0.04); }
+  else if (name === 'splash') { tone(500, t, 0.25, 'sine', 0.08, 120); tone(900, t + 0.05, 0.15, 'triangle', 0.04, 300); }
+  else if (name === 'siren') for (let i = 0; i < 4; i++) tone(i % 2 ? 620 : 830, t + i * 0.32, 0.3, 'sine', 0.05);
+  else if (name === 'ride') seq([72, 74, 76, 79, 81, 79, 76, 74], 0.14, 'triangle', 0.05);
+}
+for (const ev of ['pointerdown', 'touchend', 'keydown']) window.addEventListener(ev, audioStart, true);
+document.addEventListener('visibilitychange', () => { if (!AC) return; if (document.hidden) AC.suspend(); else AC.resume(); });
+const onUp0 = onUp;
+onUp = function (e) {
+  const q = pointers[e.pointerId];
+  if (q) { const p = pos(e), b = topButton(p.x, p.y); if (b && !b.dir && b.id === q.id) sfx('tap'); }
+  onUp0(e);
+};
+let lastRes = null;
+const persist0 = persist;
+persist = function () {
+  persist0();
+  const now = [store.coins, store.wood + store.ore + store.diamond + store.potion, store.axe];
+  if (lastRes) { if (now[2] < lastRes[2]) sfx('chop'); else if (now[0] > lastRes[0]) sfx('coin'); else if (now[1] > lastRes[1]) sfx('get'); else if (now[0] < lastRes[0]) sfx('pay'); }
+  lastRes = now;
+};
+const messageBox0 = messageBox;
+messageBox = function (title, ...rest) { if (title === '任務完成！') sfx('win'); messageBox0(title, ...rest); };
+const fishUpdate1 = SCENES.fishing.update;
+SCENES.fishing.update = function () { const n = S.combo, st = S.st; fishUpdate1.call(this); if (S.combo > n || (st !== 'bite' && S.st === 'bite')) sfx('splash'); };
+function muteBtn(x, y, w) { btn('mute', store.mute ? '音樂：關' : '音樂：開', x, y, w, 30 * U, () => { store.mute = !store.mute; audioStart(); persist(); }, 'soft', 12 * U); }
+const titleUi0 = SCENES.title.ui;
+SCENES.title.ui = function () { if (titleUi0) titleUi0.call(this); if (!modal) muteBtn(width - 94 * U, 10 * U, 84 * U); };
+const mapUi1 = SCENES.map.ui;
+SCENES.map.ui = function () { mapUi1.call(this); if (!modal) muteBtn(146 * U, 100 * U, 76 * U); };
+
+/* ---------- 新角色 ---------- */
+recolor('keeper', 'tower', { b: 'n', B: 'N', h: 'l' });
+recolor('resident', 'villager', { g: 'p', G: 'P', t: 'b' });
+Object.assign(SPR, {
+  elephant: ['....VVVVVVVV....', '..VVVVVVVVVVVV..', 'VVVvvvvvvvvvVVVV', 'VvvvvkvvvvkvvvvV', 'VvpvvkvvvvkvvpvV', 'VppvvvvvvvvvvppV', 'VVVVvvvvvvvvVVVV', '.....vvvvvv.....', '..vvvvvvvv......', '..vv..vvvv......', '..kk..kk.vv.....'],
+  giraffe: ['.....n....n.....', '.....yy..yy.....', '....yyyyyyyy....', '...yykyyyykyy...', '...yykyyyykyy...', '...ypyyyyyypy...', '....yyynnyyy....', '.....ynnyyy.....', '.....yyyynn.....', '.....nnyyyy.....', '....yyyynnyy....', '...yynnyyyyny...', '...yy..yy..yy...', '...nn..nn..nn...'],
+  monkey: ['....nnnnnnnn....', '...nnnnnnnnnn...', '.ttnttttttttntt.', 'tpnttkttttktnnpt', '.ttntkttttktntt.', '...ntttkktttn...', '....ttkkkktt....', '.....nnnnnn.....', '....nnttttnn...n', '...nnnttttnnn.nn', '...nn.nnnn.nnnn.', '......n..n......'],
+  koala: ['.VV..........VV.', 'VwwVVVVVVVVVVwwV', 'VwwvvvvvvvvvvwwV', '.VVvvvvvvvvvvVV.', '..vkvvllllvvkv..', '..vkvvllllvvkv..', '..vppvllllvppv..', '...vvvvvvvvvv...', '....vvwwwwvv....', '...vvvwwwwvvv...', '...vv......vv...']
+});
+
+/* ---------- 新建築 ---------- */
+function house(x, y, col) {
+  R(x - 30, y - 38, 60, 38, C.brown); R(x - 28, y - 36, 56, 36, C.cream);
+  for (let i = 0; i < 24; i++) R(x - 36 + i * 1.5, y - 38 - i, 72 - i * 3, 1, i % 5 ? col : C.brown);
+  R(x + 14, y - 62, 8, 14, C.stone); windowsPix(x - 22, y - 27, 1, 1, 10, 10, 0); windowsPix(x + 17, y - 27, 1, 1, 10, 10, 2);
+  R(x - 7, y - 22, 14, 22, '#8b5a36'); E(x + 3, y - 11, 1, 1, C.top2);
+  for (const a of [-26, -18, 20, 27]) { R(x + a, y - 4, 1, 4, C.leaf); R(x + a - 1, y - 7, 3, 3, a % 4 ? C.pink : '#ffd95e'); }
+}
+function neon(x, y, i) { return ['#ff9aa8', '#ffd95e', '#a8d8ff', '#b6f0c2'][(i + Math.floor(T * 2)) % 4]; }
+const NEWB = {
+  house: (x, y, col) => house(x, y, col || '#b4503f'),
+  home: (x, y, col) => { house(x, y, col || '#57977a'); person('resident', x + 36, y + 4); },
+  bigtree: (x, y) => {
+    E(x, y - 4, 58, 13, '#f4f6fa'); R(x - 7, y - 20, 14, 18, C.brown);
+    for (let k = 0; k < 5; k++) { const w = 54 - k * 9, yy = y - 40 - k * 22; TRI(x, yy - 24, w, 40, k % 2 ? '#4a8b65' : '#3f7a58'); for (let i = 0; i < 9 - k; i++) { const px = x - w * 0.75 + i * (w * 1.5 / (8 - k || 1)), py = yy + 9 + Math.sin(i * 2) * 3; R(px - 2, py - 2, 4, 4, neon(px, py, i + k)); } }
+    itemPix('star', x, y - 156, 1.4); for (const [a, s] of [[-40, 0.9], [-22, 0.7], [30, 0.8], [46, 0.6]]) giftPix(x + a, y - 2, s, 0);
+  },
+  snowman: (x, y) => { E(x, y - 3, 30, 7, '#f4f6fa'); E(x, y - 17, 17, 16, C.white); E(x, y - 40, 12, 12, C.white); R(x - 9, y - 62, 18, 12, C.ink); R(x - 13, y - 52, 26, 3, C.ink); R(x - 5, y - 43, 3, 3, C.ink); R(x + 3, y - 43, 3, 3, C.ink); R(x, y - 38, 9, 3, C.orange); R(x - 11, y - 30, 22, 5, '#d45a66'); for (let i = 0; i < 3; i++) R(x - 2, y - 22 + i * 7, 4, 4, neon(x, y, i)); },
+  reindeer: (x, y) => { E(x, y - 3, 34, 7, '#f4f6fa'); for (const a of [-18, -8, 8, 18]) R(x + a - 2, y - 20, 4, 18, '#e8c078'); E(x, y - 24, 22, 11, '#e8c078'); R(x + 12, y - 46, 9, 22, '#e8c078'); E(x + 20, y - 47, 10, 8, '#e8c078'); E(x + 29, y - 46, 3, 3, '#d45a66'); R(x + 19, y - 51, 3, 3, C.ink); for (const [a, b] of [[14, -64], [23, -66]]) { R(x + a, y + b, 2, 13, C.brown); R(x + a - 5, y + b + 3, 6, 2, C.brown); R(x + a + 2, y + b + 6, 5, 2, C.brown); } for (let i = 0; i < 7; i++) R(x - 18 + i * 6, y - 28 + (i % 2) * 7, 3, 3, neon(x, y, i)); },
+  giftlight: (x, y) => { E(x, y - 3, 34, 7, '#f4f6fa'); giftPix(x - 14, y - 4, 2, 0); giftPix(x + 18, y - 4, 1.4, 0); for (let i = 0; i < 14; i++) R(x - 30 + i * 4.6, y - 52 + Math.sin(i) * 4, 3, 3, neon(x, y, i)); },
+  arch: (x, y) => { for (const a of [-34, 30]) R(x + a, y - 50, 5, 50, C.brown); for (let i = 0; i <= 20; i++) { const q = PI + i * PI / 20; R(x + Math.cos(q) * 33, y - 48 + Math.sin(q) * 26, 5, 5, neon(x, y, i)); } itemPix('star', x, y - 80, 1); },
+  burger: (x, y) => { R(x - 40, y - 48, 80, 48, C.brown); R(x - 38, y - 46, 76, 46, '#f4ead6'); R(x - 42, y - 56, 84, 11, '#b4503f'); for (let k = 0; k < 13; k++) R(x - 39 + k * 6, y - 45, 6, 8, k % 2 ? C.cream : '#b4503f'); R(x - 32, y - 30, 28, 22, '#a8d8ff'); R(x + 6, y - 32, 24, 32, '#86aee8'); R(x + 17, y - 32, 2, 32, C.white); E(x - 18, y - 22, 9, 5, '#e8a04a'); R(x - 27, y - 20, 18, 3, C.leaf2); R(x - 27, y - 17, 18, 4, '#8b5a36'); R(x - 26, y - 13, 16, 3, '#e8a04a'); },
+  carousel: (x, y) => { E(x, y - 6, 40, 9, C.top); R(x - 2, y - 54, 4, 48, C.stone); for (let i = 0; i < 4; i++) { const q = T * 1.2 + i * PI / 2, px = x + Math.cos(q) * 28, py = y - 22 + Math.sin(T * 4 + i) * 3; R(px, py - 26, 1, 26, C.top2); E(px, py, 8, 5, C.white); R(px + 4, py - 10, 5, 8, C.white); R(px - 2, py - 4, 5, 3, C.pink); } for (let i = 0; i < 16; i++) R(x - 44 + i * 2.6, y - 54 - i, 88 - i * 5.2, 1, i % 4 < 2 ? C.pink : C.cream); R(x - 1, y - 76, 2, 7, C.ink); R(x + 1, y - 76, 8, 5, '#ffd95e'); },
+  coaster: (x, y) => { let px = x - 42, py = y - 20; for (let i = 1; i <= 21; i++) { const nx = x - 42 + i * 4, ny = y - 40 - Math.sin(i / 21 * PI * 3) * 24; LINE(px, py, nx, ny, '#d45a66', 2); if (i % 3 === 0) R(nx, ny, 2, y - ny, C.stone); px = nx; py = ny; } const k = (T * 0.25) % 1, cx = x - 42 + k * 84, cy = y - 40 - Math.sin(k * PI * 3) * 24; R(cx - 7, cy - 9, 14, 8, '#5f83c4'); E(cx, cy - 12, 3, 3, C.white); },
+  pirate: (x, y) => { const q = Math.sin(T * 1.8) * 0.7; LINE(x - 30, y, x, y - 70, C.brown, 3); LINE(x + 30, y, x, y - 70, C.brown, 3); const bx = x + Math.sin(q) * 46, by = y - 70 + Math.cos(q) * 50; LINE(x, y - 70, bx, by, C.stone, 2); R(bx - 26, by - 6, 52, 12, '#8b5a36'); R(bx - 20, by + 6, 40, 5, C.brown); R(bx - 30, by - 14, 8, 12, '#8b5a36'); R(bx + 22, by - 14, 8, 12, '#8b5a36'); for (const a of [-12, 0, 12]) E(bx + a, by - 9, 4, 4, C.white); },
+  capsule: (x, y) => { R(x - 24, y - 30, 48, 30, '#d45a66'); E(x, y - 46, 22, 20, '#cfe8f4'); for (let i = 0; i < 9; i++) E(x - 14 + (i % 4) * 9 + (i > 3 ? 3 : 0), y - 38 - Math.floor(i / 4) * 9, 4, 4, ['#ffd95e', '#7fc29b', '#f4a6b4', '#9db8ff'][i % 4]); R(x - 8, y - 22, 16, 9, C.ink); R(x - 4, y - 10, 8, 8, C.brown); R(x - 26, y - 33, 52, 5, C.brown); E(x - 8, y - 56, 4, 3, C.white); }
+};
+const building0 = building;
+building = function (style, x, y, col, sign) {
+  if (!NEWB[style]) return building0(style, x, y, col, sign);
+  if (style !== 'bigtree') shadowE(x, y, 34);
+  NEWB[style](x, y, col); if (sign) signText(sign, x, y - (BH[style] || 80) - 8);
+};
+Object.assign(BH, { house: 68, home: 68, bigtree: 170, snowman: 68, reindeer: 72, giftlight: 62, arch: 86, burger: 68, carousel: 82, coaster: 74, pirate: 80, capsule: 72 });
+
+/* ---------- 建地圖（支援自訂位置、草叢、子區域） ---------- */
+stationSpots = function (p) {
+  const a = AREAS[p], list = a.list.map((b, i) => mkSpot(b, ...(b.pos || SLOTS[i])));
+  const add = (b, x) => list.push(mkSpot(b, x, 892));
+  if (!a.hub) { add(B('tk', '捷運售票口', 'booth', '#5f83c4', () => boothSheet('mrt')), 182); add(B('mrt', '捷運入口', 'metro', '', () => mrtGate()), 298); }
+  else if (a.hub === 'hsr') { add(B('tk', '高鐵售票口', 'booth', '#d68a47', () => boothSheet('hsrBack')), 182); add(B('gate', '高鐵入口', 'hall', '', () => board('hsr', 'main')), 298); }
+  else if (a.hub === 'air') { add(B('tk', '機場售票口', 'booth', '#86aee8', () => boothSheet('airBack')), 182); add(B('gate', '登機口', 'airport', '', () => board('air', 'main')), 298); }
+  return list;
+};
+buildArea = function (p) {
+  if (p === 'forest') return buildForest();
+  const main = g, a = AREAS[p], spots = stationSpots(p), route = [[240, 940]];
+  const ys = [...new Set([...spots.map(s => s.y), ...(a.bushes || []).map(q => q[1])])].sort((m, n) => n - m);
+  for (const y of ys) { route.push([240, y]); for (const s of spots.filter(s => s.y === y)) route.push([s.x, y], [240, y]); }
+  const plaza = (x, y) => Math.min(...spots.map(s => Math.max(Math.abs(x - s.x) - 48, Math.abs(y - (s.y - 40)) - 56))) + 10;
+  buildTerrain(route, spots, y => lerp(180, 236, constrain((y - 120) / 500, 0, 1)), plaza);
+  if (a.deco) a.deco(); else decorate(a.decor);
+  if (!a.noSign) areaSign(240, a.signY || 780, a.title);
+  WORLDS[p] = { buf: worldBuf, mask: waterMask, spots, critters: (a.bushes || []).map((q, i) => ({ x: q[0], y: q[1], kind: i % ANIMALS.length, wait: 0 })) };
+  g = main;
+};
+const buildForest0 = (() => {
+  return function () {
+    const main = g, p = 'forest';
+    const spots = [[120, 250], [240, 230], [360, 250], [150, 390], [330, 390], [110, 540], [370, 540], [240, 480], [170, 690], [310, 690]].map((q, i) => treeSpot(q, i));
+    spots.push({ id: 'out', name: '回村莊', x: 240, y: 900, lab: 34, act: () => { setPlace('city'); lamb.x = 240; lamb.y = 150; go('map'); }, art: () => {} });
+    buildTerrain([[240, 940], [240, 230]], spots, () => 225, () => 1e9);
+    areaSign(240, 800, '村莊樹林');
+    WORLDS[p] = { buf: worldBuf, mask: waterMask, spots, critters: [{ x: 196, y: 610, kind: 0, wait: 0 }, { x: 290, y: 320, kind: 2, wait: 0 }] };
+    g = main;
+  };
+})();
+function buildForest() { buildForest0(); }
+function enterSub(place, x, y, msg) { setPlace(place); lamb.x = x || 240; lamb.y = y || 870; lamb.target = null; persist(); go('map'); if (msg) toast(msg); }
+
+/* ---------- 草叢再生 ---------- */
+const findCritter0 = findCritter;
+findCritter = function (c) {
+  if (T < (c.emptyUntil || 0)) return;
+  const list = WORLDS[store.place].critters, i = list.indexOf(c), kind = c.kind;
+  findCritter0(c);
+  list.pop(); list.splice(i, 0, c);
+  c.kind = (kind + 1 + Math.floor(Math.random() * (ANIMALS.length - 1))) % ANIMALS.length; c.emptyUntil = T + 10;
+};
+nearCritter = function () { return WORLDS[store.place].critters.find(c => T >= (c.emptyUntil || 0) && Math.hypot(c.x - lamb.x, c.y - lamb.y) < 24); };
+const drawCritter0 = drawCritter;
+drawCritter = function (c, x, y) {
+  const left = (c.emptyUntil || 0) - T;
+  if (left <= 0) return drawCritter0(c, x, y);
+  const k = 1 - left / 10;                                        // 草叢慢慢長回來
+  E(x, y, 12, 4, C.brown); bush(x, y - 2 - k * 2, 4 + k * 10, 3 + k * 7, C.leaf, C.leaf2, C.leaf3, c.x + 7);
+};
+
+/* ---------- 共用：拍照合照 ---------- */
+function exhibitPhoto(name, style, col, night) {
+  snapshot('小羊和' + name, () => {
+    if (night) { R(0, 0, 180, 196, '#2c3a5c'); for (let i = 0; i < 40; i++) R((i * 53) % 176, (i * 31) % 110, 2, 2, i % 3 ? C.white : '#ffd95e'); R(0, 160, 180, 36, '#dfe6f2'); }
+    building(style, 112, 178, col, null); drawLamb(40, 186, 2.5, 'd', 0); heart2(52, 110); heart2(68, 100);
+  });
+}
+function spotMenu(title, body, photo, t) {
+  if (t) messageBox(title, body, '合照', photo, ['玩任務', () => go('task', { t, back: ['map', {}] })]);
+  else messageBox(title, body, '合照', photo, ['離開', () => {}]);
+}
+
+/* ---------- 電梯 ---------- */
+function elevatorSheet(room, cur) {
+  const names = ROOMS[room].floors;
+  sheet('電梯：選擇樓層', function (x, y, w, h) {
+    const step = Math.min(56 * U, h / names.length);
+    for (let i = names.length - 1, r = 0; i >= 0; i--, r++) btn('lv' + i, names[i] + (i === cur ? '（目前）' : ''), x + 20 * U, y + r * step, w - 40 * U, step - 8 * U, () => { modal = null; if (i !== cur) { go('lift', { room, from: cur, to: i }); sfx('pay'); } }, i === cur ? 'off' : 'main', 15 * U);
+  }, 520 * U);
+}
+SCENES.lift = {
+  zoom: true,
+  enter() { S.t = 0; S.dinged = false; },
+  update() {
+    S.t += DT;
+    if (S.t > 2.4 && !S.dinged) { S.dinged = true; sfx('ding'); }
+    if (S.t > 3.2) go('indoor', { room: S.room, floor: S.to, fromLift: true });
+  },
+  paint() {
+    R(0, 0, vw, vh, '#46567a');
+    const w = Math.min(vw - 30, 150), h = Math.min(vh - 110, 170), x = Math.round(vw / 2 - w / 2), y = Math.round(vh / 2 - h / 2);
+    R(x - 8, y - 30, w + 16, h + 38, C.brown); R(x - 6, y - 28, w + 12, h + 34, C.stone);
+    R(x, y, w, h, '#f4ead6'); R(x, y + h - 30, w, 30, '#8f8aa8'); R(x + 6, y + 30, w - 12, 3, C.top2);
+    const open = S.t < 0.6 ? 1 - S.t / 0.6 : S.t > 2.6 ? (S.t - 2.6) / 0.6 : 0, moving = S.t > 0.6 && S.t < 2.4;
+    const bob = moving ? Math.round(Math.sin(S.t * 30)) : 0;
+    drawLamb(vw / 2, y + h - 10 + bob, 3, 'd', 0);
+    const dw = Math.round(w / 2 * (1 - open));
+    for (const [dx, ww] of [[x, dw], [x + w - dw, dw]]) if (ww > 0) { R(dx, y, ww, h, '#cfd8e8'); for (let i = 8; i < ww - 4; i += 12) R(dx + i, y + 4, 2, h - 8, '#e8eef4'); R(dx, y, 1, h, '#8f8aa8'); R(dx + ww - 1, y, 1, h, '#8f8aa8'); }
+    R(vw / 2 - 26, y - 24, 52, 17, C.ink);
+    const k = constrain((S.t - 0.6) / 1.8, 0, 1), now = Math.round(lerp(S.from, S.to, k)) + 1;
+    g.fillStyle = '#ffd95e'; g.font = 'bold 13px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText((moving ? (S.to > S.from ? '▲ ' : '▼ ') : '') + now + 'F', Math.round(vw / 2), y - 15);
+  },
+  ui() { titleChip('電梯往 ' + (S.to + 1) + ' 樓', width / 2, 16 * U, 200 * U, 40 * U, 15 * U); }
+};
+
+/* ---------- 圖書館藏書 ---------- */
+const bk = (t, a, b) => ({ t, a, b });
+const LIB = [
+  { name: '1F 身體小百科', books: [
+    bk('週期怎麼算', '從這次月經第一天，到下次月經第一天，就是一個週期。', '成年人常見是 21～35 天。剛來月經的幾年，不太規律很常見。'),
+    bk('經血是什麼', '子宮內膜會先變厚，準備迎接受精卵。', '沒有懷孕時，內膜剝落，和血液一起排出，就是月經。'),
+    bk('經前的變化', '有些人月經前會脹痛、疲倦，或心情起伏。', '規律作息、適度活動會有幫助；很不舒服時請看醫生。')] },
+  { name: '2F 照顧自己', books: [
+    bk('暖暖照顧手冊', '經痛時可以熱敷下腹部、休息、做點伸展。', '痛到影響生活，或吃藥也沒改善，要去看醫生。'),
+    bk('用品使用指南', '衛生棉大約 3～4 小時換一次。', '棉條一般 4～8 小時更換，最多不超過 8 小時。'),
+    bk('好朋友守則', '朋友不舒服時，先問：需要我幫什麼嗎？', '不取笑、不到處說，幫忙借用品或裝熱水都很貼心。')] },
+  { name: '3F 台灣走走', books: [
+    bk('淡水紅毛城', '西班牙人 1628 年在淡水建聖多明哥城。', '後來荷蘭人在原地附近重建，之後也曾作為英國領事館。'),
+    bk('臺南赤崁樓', '赤崁樓的前身是荷蘭人建的普羅民遮城。', '現在是臺南很有名的古蹟。'),
+    bk('滬尾礮臺', '清朝時，劉銘傳主持興建滬尾礮臺。', '它在 1886 年建成，用來守衛淡水港口。')] },
+  { name: '4F 自然星空', books: [
+    bk('太陽系', '太陽系有八顆行星。', '其中最大的是木星，離太陽最近的是水星。'),
+    bk('月亮的光', '月亮自己不會發光。', '我們看到的月光，是它反射的太陽光。'),
+    bk('植物的魔法', '植物用陽光、水和二氧化碳製造養分。', '這叫光合作用，過程中會放出氧氣。')] }
+];
+QUIZZES.lib1 = [['週期從哪一天開始算？', ['月經來的第一天', '月經結束那天', '每月一號'], '從月經第一天算到下一次第一天。'], ['沒有懷孕時，子宮內膜會？', ['剝落排出', '一直變厚', '消失不再長'], '內膜剝落和血液一起排出。'], ['成年人常見週期是？', ['21～35 天', '5～10 天', '60～90 天'], '21～35 天很常見。']];
+QUIZZES.lib3 = [['1628 年誰在淡水建聖多明哥城？', ['西班牙人', '荷蘭人', '英國人'], '西班牙人建城，後來荷蘭人重建。'], ['赤崁樓的前身是？', ['普羅民遮城', '熱蘭遮城', '億載金城'], '普羅民遮城由荷蘭人興建。'], ['滬尾礮臺是誰主持興建的？', ['劉銘傳', '鄭成功', '沈葆楨'], '滬尾礮臺於 1886 年建成。']];
+const LIB_TASK = [
+  task('quiz', '管理員的小考', { diamond: 1 }, 'lib1'),
+  task('find', '找回走失的書', { diamond: 1 }, { target: 'book', others: ['cup', 'hat', 'bag', 'shoe'] }),
+  task('quiz', '台灣知識王', { diamond: 1 }, 'lib3'),
+  task('slide', '拼好星空海報', { diamond: 1 }, 'sky')
+];
+function readBook(b) {
+  let page = 0;
+  sfx('get');
+  modal = { closable: true, draw() {
+    fill(20, 32, 36, 160); rect(0, 0, width, height);
+    const w = Math.min(width - 20, 460 * U), h = 360 * U, x = width / 2 - w / 2, y = height / 2 - h / 2;
+    pbox(x, y, w, h, '#8b5a36'); pbox(x + 10 * U, y + 10 * U, w - 20 * U, h - 80 * U, C.cream);
+    noStroke(); fill(200, 180, 140, 90); rect(x + w / 2 - 3 * U, y + 14 * U, 6 * U, h - 88 * U);
+    txt(b.t, width / 2, y + 40 * U, 19 * U, C.orange, CENTER, true);
+    para(page ? b.b : b.a, x + 32 * U, y + 76 * U, w - 64 * U, 17 * U, C.ink, CENTER, false, 29 * U);
+    txt((page + 1) + ' / 2', width / 2, y + h - 88 * U, 12 * U, C.brown, CENTER, true);
+    btn('pgturn', page ? '‹ 上一頁' : '下一頁 ›', x + 20 * U, y + h - 58 * U, w / 2 - 28 * U, 42 * U, () => page = 1 - page, 'blue');
+    btn('bkclose', '闔上書本', x + w / 2 + 8 * U, y + h - 58 * U, w / 2 - 28 * U, 42 * U, () => modal = null, 'soft');
+  } };
+}
+
+/* ---------- 室內走動：圖書館、醫院 ---------- */
+const ROOMS = {
+  lib: { title: '圖書館', floors: LIB.map(f => f.name), wall: '#c99b6a', floor: '#b07a4e', plank: '#8f6248' },
+  hosp: { title: '台大醫院', floors: WARD.map(w => w[0]), wall: '#dce9e4', floor: '#cfd8e8', plank: '#e8eef4' }
+};
+function sofaPix(x, y, col) { shadowE(x, y, 22); R(x - 24, y - 24, 48, 16, col); R(x - 26, y - 14, 8, 14, col); R(x + 18, y - 14, 8, 14, col); R(x - 18, y - 12, 36, 10, C.cream2); R(x - 1, y - 12, 2, 10, col); R(x - 24, y - 24, 48, 3, C.cream); }
+function deskPix(x, y) { shadowE(x, y, 24); for (const a of [-28, 22]) { R(x + a, y - 20, 6, 12, '#8b5a36'); R(x + a, y - 10, 7, 3, C.top); R(x + a + 2, y - 7, 2, 7, C.brown); } R(x - 18, y - 16, 36, 5, C.top); R(x - 15, y - 11, 3, 11, C.brown); R(x + 12, y - 11, 3, 11, C.brown); itemPix('book', x - 6, y - 21, 0.6); itemPix('cup', x + 9, y - 20, 0.6); }
+function liftDoorPix(x, y) { R(x - 17, y - 42, 34, 42, C.brown); R(x - 15, y - 40, 30, 40, '#cfd8e8'); R(x - 1, y - 40, 2, 40, '#8f8aa8'); R(x - 9, y - 50, 18, 8, C.ink); E(x - 3, y - 46, 2, 2, '#ffd95e'); E(x + 4, y - 46, 2, 2, C.stone); R(x + 19, y - 24, 4, 8, C.stone); R(x + 20, y - 22, 2, 2, C.pink); }
+function counterPix(x, y, who) { person(who, x, y - 12, 1); R(x - 24, y - 16, 48, 16, '#9c6a40'); R(x - 26, y - 19, 52, 5, C.top); itemPix(who === 'keeper' ? 'book' : 'pill', x + 14, y - 23, 0.6); }
+function shelfPix(x, y, hue) { R(x - 20, y - 46, 40, 46, C.brown); R(x - 18, y - 44, 36, 42, '#8b5a36'); for (let r = 0; r < 3; r++) { for (let i = 0; i < 6; i++) R(x - 16 + i * 6, y - 40 + r * 14 + ((i + r) % 3), 5, 11 - ((i + r) % 3), ['#d45a66', '#5f83c4', '#57977a', '#d68a47', '#8b6fae'][(i + r + hue) % 5]); R(x - 18, y - 29 + r * 14, 36, 2, C.brown); } }
+function bedPix(x, y) { shadowE(x, y, 20); R(x - 22, y - 26, 4, 26, C.stone); R(x + 18, y - 14, 4, 14, C.stone); R(x - 18, y - 16, 36, 10, C.white); R(x - 6, y - 16, 24, 10, '#86aee8'); person('patient', x - 12, y - 10, 1); }
+function roomObjects(room, floor) {
+  const lift = { id: 'lift', name: '電梯', x: 0.14, y: 0.34, art: liftDoorPix, act: () => elevatorSheet(room, floor) };
+  if (room === 'lib') return [
+    ...LIB[floor].books.map((b, i) => ({ id: 'book' + i, name: b.t, x: 0.18 + i * 0.32, y: 0.02, lab: 50, art: (x, y) => shelfPix(x, y, i + floor), act: () => readBook(b) })),
+    lift,
+    { id: 'staff', name: '管理員', x: 0.82, y: 0.4, art: (x, y) => counterPix(x, y, 'keeper'), act: () => messageBox('圖書館管理員', '歡迎來到 ' + LIB[floor].name + '！可以幫我完成「' + LIB_TASK[floor].title + '」嗎？完成送你一顆鑽石。', '好呀', () => go('task', { t: LIB_TASK[floor], back: ['indoor', { room, floor }] }), ['等一下', () => {}]) },
+    { id: 'sofa', name: '沙發', x: 0.22, y: 0.84, sit: true, art: (x, y) => sofaPix(x, y, ['#d45a66', '#57977a', '#5f83c4', '#8b6fae'][floor]) },
+    { id: 'desk', name: '閱讀桌', x: 0.74, y: 0.84, sit: true, art: deskPix }
+  ];
+  const w = WARD[floor];
+  return [
+    lift,
+    { id: 'staff', name: '櫃台護理師', x: 0.68, y: 0.3, art: (x, y) => counterPix(x, y, 'nurse'), act: () => messageBox('護理師（' + w[0] + '）', '可以幫我' + w[2] + '嗎？完成可得 8 金幣（醫院雙倍）。', '接下任務', () => go('task', { t: w[3], back: ['indoor', { room, floor }] }), ['等一下', () => {}]) },
+    { id: 'doc', name: '醫生', x: 0.86, y: 0.58, art: (x, y) => person('doctor', x, y, 1.5), act: () => toast('醫生：任務請到櫃台找護理師喔') },
+    { id: 'bed', name: '病床', x: 0.2, y: 0.64, art: bedPix, act: () => toast('病人：謝謝你來看我！') },
+    { id: 'seat', name: '候診沙發', x: 0.5, y: 0.86, sit: true, art: (x, y) => sofaPix(x, y, '#5f83c4') }
+  ];
+}
+SCENES.indoor = {
+  zoom: true,
+  enter() { S.floor = S.floor || 0; S.lx = S.fromLift ? 0.2 : 0.5; S.ly = S.fromLift ? 0.45 : 0.62; S.goal = null; S.sit = null; S.walk = 0; },
+  rect() { const top = Math.max(Math.round(vh * 0.29), Math.ceil(96 * U / PX) + 50), bot = vh - Math.ceil(182 * U / PX); return { x: 12, y: top, w: vw - 24, h: Math.max(70, bot - top) }; },
+  at(o) { const r = this.rect(); return { x: Math.round(r.x + o.x * r.w), y: Math.round(r.y + o.y * r.h) }; },
+  arrive(o) { S.goal = null; if (o.sit) { S.sit = o.id; S.lx = o.x; S.ly = o.y; toast('坐下休息一下～'); } else o.act(); },
+  update() {
+    let dx = (held.r ? 1 : 0) - (held.l ? 1 : 0), dy = (held.d ? 1 : 0) - (held.u ? 1 : 0);
+    if (dx || dy) { S.goal = null; S.sit = null; }
+    else if (S.goal) {
+      const tx = S.goal.x - S.lx, ty = Math.min(1, S.goal.y + (S.goal.sit ? 0 : 0.1)) - S.ly, L = Math.hypot(tx, ty);
+      if (L < 0.03) return this.arrive(S.goal);
+      dx = tx / L; dy = ty / L; S.sit = null;
+    }
+    S.moving = !!(dx || dy); if (!S.moving) return;
+    S.walk += DT * 9; S.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'l' : 'r') : (dy < 0 ? 'u' : 'd');
+    S.lx = constrain(S.lx + dx * 0.6 * DT, 0.04, 0.96); S.ly = constrain(S.ly + dy * 0.6 * DT, 0.1, 1);
+  },
+  near() { return roomObjects(S.room, S.floor).find(o => Math.hypot(o.x - S.lx, o.y - S.ly) < 0.16); },
+  paint() {
+    const R_ = ROOMS[S.room], r = this.rect(), wallY = r.y - 4;
+    R(0, 0, vw, vh, R_.floor);
+    for (let y = wallY; y < vh; y += 14) { R(0, y, vw, 1, R_.plank); for (let x = (y % 28) ? 10 : 30; x < vw; x += 40) R(x, y, 1, 14, R_.plank); }
+    R(0, 0, vw, wallY, R_.wall); R(0, wallY - 4, vw, 5, C.brown);
+    for (let x = 18; x < vw; x += 56) { R(x - 12, wallY - 40, 24, 28, C.brown); R(x - 10, wallY - 38, 20, 24, '#a8d8ff'); R(x - 1, wallY - 38, 2, 24, C.brown); E(x - 4, wallY - 30, 4, 2, C.white); }
+    if (S.room === 'hosp') { R(vw - 22, wallY - 62, 6, 16, C.pink); R(vw - 27, wallY - 57, 16, 6, C.pink); }
+    else for (const x of [8, vw - 8]) lanternPix(x, wallY - 30);
+    E(vw / 2, r.y + r.h * 0.6, r.w * 0.26, r.h * 0.17, S.room === 'lib' ? '#c46a55' : '#b9d4e6'); E(vw / 2, r.y + r.h * 0.6, r.w * 0.21, r.h * 0.13, S.room === 'lib' ? '#e8c078' : '#dce9e4');
+    const list = roomObjects(S.room, S.floor).map(o => ({ y: this.at(o).y, fn: () => { const p = this.at(o); o.art(p.x, p.y); if (S.sit === o.id) { spr('lambF', p.x, p.y - 6, 1.5); if (o.id === 'desk') itemPix('book', p.x, p.y - 6, 0.8); } } }));
+    if (!S.sit) { const p = this.at({ x: S.lx, y: S.ly }); list.push({ y: p.y + 1, fn: () => drawLamb(p.x, p.y, 1.5, S.dir || 'd', S.moving ? Math.floor(S.walk) % 2 + 1 : 0) }); }
+    list.sort((a, b) => a.y - b.y).forEach(o => o.fn());
+  },
+  ui() {
+    topBar(ROOMS[S.room].floors[S.floor]); coinPill(width - 102 * U, 54 * U);
+    for (const o of roomObjects(S.room, S.floor)) {
+      const p = this.at(o), label = o.name, size = 11 * U;
+      textSize(size); textStyle(BOLD); const w = Math.min(textWidth(label) + 14 * U, width * 0.32); textStyle(NORMAL);
+      btn('ob_' + o.id, label, constrain(p.x * PX - w / 2, 3, width - w - 3), (p.y - (o.lab || 52)) * PX, w, 24 * U, () => { S.goal = o; }, o.id === 'staff' ? 'blue' : 'soft', size);
+    }
+    dpad(false);
+    const n = !S.sit && this.near();
+    if (n) btn('use', n.sit ? '坐下' : '查看' + n.name, width - 156 * U, height - 62 * U, 144 * U, 46 * U, () => this.arrive(n), 'blue', 14 * U);
+    else if (S.sit) btn('stand', '站起來', width - 156 * U, height - 62 * U, 144 * U, 46 * U, () => S.sit = null, 'blue', 14 * U);
+  },
+  key(d) { if (d === 'ok') { const n = this.near(); if (n) this.arrive(n); } }
+};
+
+/* ---------- 行天宮拜拜 ---------- */
+SCENES.pray = {
+  zoom: true,
+  enter() { S.t = 0; S.got = 0; sfx('bell'); },
+  update() {
+    S.t += DT;
+    if (!S.got && S.t > 4) { S.got = 5 + Math.floor(Math.random() * 26); store.coins += S.got; persist(); sfx('win'); }
+  },
+  paint() {
+    const f = Math.round(vh * 0.56);
+    R(0, 0, vw, vh, '#a9c6cc'); E(vw - 26, 70, 10, 10, C.top2); ground(f);
+    building('temple', vw / 2, f - 6, '', null);
+    R(vw / 2 - 2, f + 24, 4, 16, C.brown); R(vw / 2 - 16, f + 16, 32, 12, '#d68a47'); R(vw / 2 - 18, f + 14, 36, 4, C.top2);
+    for (const a of [-8, 0, 8]) { R(vw / 2 + a, f - 2, 1, 16, '#8b5a36'); R(vw / 2 + a, f - 3, 1, 2, '#ff6a4a'); for (let i = 0; i < 6; i++) { const k = (T * 0.5 + i / 6 + a) % 1; R(vw / 2 + a + Math.sin(k * 7 + a) * 4, f - 6 - k * 34, 2, 2, 'rgba(255,255,255,' + (0.8 - k * 0.8).toFixed(2) + ')'); } }
+    const bow = S.t < 4 ? Math.max(0, Math.round(Math.sin(S.t * PI * 1.5) * 7)) : 0;
+    drawLamb(vw / 2, f + 72 + bow, 2, 'u', 0);
+    if (S.got) for (let i = 0; i < S.got; i++) { const k = Math.min(1, (S.t - 4) * 1.4 - i * 0.03); if (k <= 0) continue; const x = vw / 2 + ((i * 37) % 90) - 45, y = lerp(-10, f + 62 + (i * 13) % 26, k * k); E(x, y, 4, 4, C.orange); E(x, y, 2, 2, '#ffd86b'); }
+  },
+  ui() {
+    topBar('行天宮'); coinPill(width - 102 * U, 54 * U);
+    const y = height - 120 * U;
+    if (!S.got) return titleChip(S.t < 2 ? '點香，靜下心來…' : '誠心拜拜…', width / 2, y + 40 * U, 220 * U, 44 * U, 16 * U);
+    titleChip('平安順心！金幣 +' + S.got, width / 2, y, 250 * U, 44 * U, 16 * U);
+    btn('again', '再拜一次', width / 2 - 154 * U, y + 58 * U, 148 * U, 44 * U, () => go('pray'), 'main', 15 * U);
+    btn('done', '回行天宮站', width / 2 + 6 * U, y + 58 * U, 148 * U, 44 * U, () => go('map'), 'blue', 15 * U);
+  }
+};
+
+/* ---------- 河堤騎車撿金幣（輪胎會轉） ---------- */
+TASK_HINT.bikecoin = '左右換道撿金幣，25 秒內能撿多少？';
+function wheelPix(x, y, r, a) { E(x, y, r, r, C.ink); E(x, y, r - 2, r - 2, '#cfd8e8'); for (let i = 0; i < 3; i++) { const q = a + i * PI / 3; LINE(x - Math.cos(q) * (r - 2), y - Math.sin(q) * (r - 2), x + Math.cos(q) * (r - 2), y + Math.sin(q) * (r - 2), C.ink, 1); } E(x, y, 2, 2, C.pink); }
+const taskOld = {}; for (const k of ['reset', 'update', 'paint', 'ui', 'key']) taskOld[k] = SCENES.task[k];
+Object.assign(SCENES.task, {
+  reset() { taskOld.reset.call(this); if (S.t.kind === 'bikecoin') Object.assign(S, { lane: 1, list: [], next: 0, spin: 0 }); },
+  update() {
+    if (S.t.kind !== 'bikecoin') return taskOld.update.call(this);
+    if (!S.started || S.end !== null) return;
+    S.time += DT; S.spin += DT * 9;
+    if ((S.next -= DT) <= 0) { S.next = 0.42; const lane = ri(3); S.list.push({ lane, y: -0.05 }); }
+    for (const c of S.list) { c.y += 0.5 * DT; if (!c.got && c.lane === S.lane && c.y > 0.74 && c.y < 0.9) { c.got = true; S.score++; sfx('coin'); } }
+    S.list = S.list.filter(c => !c.got && c.y < 1.1);
+    if (S.time > 25) { S.t = Object.assign({}, S.t, { reward: Object.assign({ coins: S.score }, S.score >= 20 ? { potion: 1 } : {}) }); this.finish(true); }
+  },
+  paint() {
+    taskOld.paint.call(this);
+    if (S.t.kind !== 'bikecoin') return;
+    const a = this.area(), t = S.time || 0, lx = l => a.x + a.w * (0.25 + l * 0.25);
+    R(a.x, a.y, a.w, a.h, C.grass); R(a.x + a.w * 0.12, a.y, a.w * 0.76, a.h, C.path); R(a.x + a.w * 0.12, a.y, 2, a.h, C.cream2); R(a.x + a.w * 0.88 - 2, a.y, 2, a.h, C.cream2);
+    for (const l of [0.375, 0.625]) for (let y = (t * 100) % 24; y < a.h - 10; y += 24) R(a.x + a.w * l, a.y + y, 2, 10, C.cream);
+    R(a.x, a.y, a.w * 0.08, a.h, C.water); ripples(a.x, a.y, a.w * 0.08, a.h, 8);
+    for (let i = 0; i < 6; i++) { const y = a.y + (i * 46 + t * 100) % a.h; treePix(a.x + a.w - 9, y, i); }
+    for (const c of S.list || []) if (c.y > 0.02 && c.y < 0.98) { const x = lx(c.lane), y = a.y + c.y * a.h, w = 2 + Math.abs(Math.cos(T * 5 + c.y * 9)) * 4; E(x, y, w + 1, 7, C.brown); E(x, y, w, 6, C.orange); E(x, y, Math.max(1, w - 3), 3, '#ffd86b'); }
+    const x = lx(S.lane === undefined ? 1 : S.lane), y = a.y + a.h * 0.84, spin = S.spin || 0;
+    shadowE(x, y + 9, 24); wheelPix(x - 15, y, 10, spin); wheelPix(x + 15, y, 10, spin);
+    LINE(x - 15, y, x - 3, y - 12, C.pink, 3); LINE(x - 3, y - 12, x + 9, y - 10, C.pink, 3); LINE(x + 15, y, x + 9, y - 15, C.pink, 3); LINE(x - 3, y - 12, x, y, C.pink, 2); LINE(x, y, x + 9, y - 10, C.pink, 2);
+    spr('lambF', x - 1, y - 6 + Math.round(Math.sin(spin * 2)), 1.5);
+    R(x + 7, y - 18, 8, 3, C.ink); E(x, y, 3, 3, C.stone); LINE(x, y, x + Math.cos(spin) * 6, y + Math.sin(spin) * 6, C.ink, 2);
+  },
+  ui() {
+    if (S.t.kind !== 'bikecoin') return taskOld.ui.call(this);
+    btn('tback', '‹ 返回', 10 * U, 10 * U, 76 * U, 36 * U, () => go(S.back[0], Object.assign({}, S.back[1])), 'soft', 15 * U);
+    titleChip(S.t.title, width / 2 + 20 * U, 10 * U, Math.min(220 * U, width - 140 * U), 38 * U, 15 * U);
+    txt('金幣 ' + S.score + '　剩 ' + Math.max(0, Math.ceil(25 - S.time)) + ' 秒', width / 2, 66 * U, 15 * U, '#fff', CENTER, true);
+    if (!S.started) { txt(TASK_HINT.bikecoin + '　撿滿 20 枚多送紅色藥水', width / 2, height - 108 * U, Math.min(13 * U, width / 29), '#fff', CENTER, true); return btn('go', '開始任務', width / 2 - 90 * U, height - 66 * U, 180 * U, 48 * U, () => S.started = true, 'blue'); }
+    if (S.end === null) dpad(false);
+  },
+  key(d) {
+    if (S.t.kind !== 'bikecoin') return taskOld.key.call(this, d);
+    if (!S.started) { if (d === 'ok') S.started = true; return; }
+    if (d === 'l') S.lane = Math.max(0, S.lane - 1); if (d === 'r') S.lane = Math.min(2, S.lane + 1);
+  }
+});
+
+/* ---------- 兒童新樂園遊樂設施 ---------- */
+const RIDES = { ferris: '摩天輪', carousel: '旋轉木馬', coaster: '雲霄飛車', pirate: '海盜船' };
+SCENES.amuse = {
+  zoom: true,
+  enter() { S.t = 0; sfx('ride'); },
+  update() { S.t += DT; if (Math.floor(S.t / 2) > Math.floor((S.t - DT) / 2) && S.t < 9) sfx('ride'); },
+  paint() {
+    const cx = vw / 2, cy = Math.round(vh * 0.47), t = S.t, f = cy + 70;
+    R(0, 0, vw, vh, '#a9c6cc'); for (let i = 0; i < 5; i++) { const x = (i * 57 + t * 6) % (vw + 40) - 20; E(x, 50 + (i * 23) % 50, 15, 5, C.white); }
+    ground(f);
+    if (S.kind === 'ferris') { const r = Math.min(62, vw * 0.34); LINE(cx, cy, cx - 34, f, C.brown, 4); LINE(cx, cy, cx + 34, f, C.brown, 4); for (let i = 0; i < 8; i++) { const q = i * PI / 4 + t * 0.6 + PI / 2, x = cx + Math.cos(q) * r, y = cy + Math.sin(q) * r; LINE(cx, cy, x, y, C.stone, 1); R(x - 10, y - 4, 20, 15, ['#d45a66', '#ffd95e', '#86aee8', '#7fc29b'][i % 4]); R(x - 7, y - 1, 14, 7, C.cream); if (i === 0) spr('lambF', x, y + 8, 1); } E(cx, cy, 9, 9, C.top2); }
+    else if (S.kind === 'carousel') { E(cx, f - 4, 70, 14, C.top); R(cx - 3, cy - 44, 6, f - cy + 40, C.stone); const hs = [0, 1, 2, 3].map(i => { const q = t * 1.3 + i * PI / 2; return { i, x: cx + Math.cos(q) * 52, z: Math.sin(q) }; }).sort((a, b) => a.z - b.z); for (const h of hs) { const y = f - 24 + h.z * 8 + Math.sin(t * 4 + h.i * 2) * 6; R(h.x, cy - 36, 2, y - cy + 36, C.top2); E(h.x, y, 14, 9, C.white); R(h.x + 8, y - 17, 8, 14, C.white); R(h.x + 9, y - 14, 2, 2, C.ink); R(h.x - 4, y - 8, 9, 5, C.pink); if (h.i === 0) spr('lambF', h.x, y - 5, 1); } for (let i = 0; i < 24; i++) R(cx - 78 + i * 3, cy - 40 - i, 156 - i * 6, 1, i % 6 < 3 ? C.pink : C.cream); }
+    else if (S.kind === 'coaster') { const Y = u => cy + 10 - Math.sin(u * PI * 3) * 46; let px = 0, py = Y(0); for (let i = 1; i <= 32; i++) { const x = i / 32 * vw, y = Y(i / 32); LINE(px, py, x, y, '#d45a66', 3); if (i % 3 === 0) R(x, y, 3, f - y, C.stone); px = x; py = y; } for (let i = 0; i < 3; i++) { const u = ((t * 0.28 - i * 0.07) % 1 + 1) % 1, x = u * vw, y = Y(u); R(x - 10, y - 13, 20, 11, ['#5f83c4', '#57977a', '#d68a47'][i]); E(x - 5, y - 1, 3, 3, C.ink); E(x + 5, y - 1, 3, 3, C.ink); if (i === 0) spr('lambF', x, y - 9, 1); else E(x, y - 16, 4, 4, C.white); } }
+    else { const q = Math.sin(t * 1.7) * Math.min(0.9, t * 0.3), top = cy - 62; LINE(cx - 50, f, cx, top, C.brown, 4); LINE(cx + 50, f, cx, top, C.brown, 4); const x = cx + Math.sin(q) * 88, y = top + Math.cos(q) * 94; LINE(cx, top, x - 20, y, C.stone, 2); LINE(cx, top, x + 20, y, C.stone, 2); R(x - 42, y - 8, 84, 18, '#8b5a36'); R(x - 32, y + 10, 64, 7, C.brown); R(x - 48, y - 22, 10, 18, '#8b5a36'); R(x + 38, y - 22, 10, 18, '#8b5a36'); spr('lambF', x, y - 4, 1); for (const a of [-24, 24]) E(x + a, y - 13, 5, 5, C.white); }
+    for (let i = 0; i < 6; i++) heart2(16 + i * (vw - 32) / 5, f + 16 + Math.round(Math.sin(t * 3 + i) * 3));
+  },
+  ui() {
+    topBar(RIDES[S.kind]);
+    titleChip(S.t < 9 ? '好好玩～' : '玩得真開心！', width / 2, height - 128 * U, 220 * U, 40 * U, 16 * U);
+    btn('rphoto', '拍照留念', width / 2 - 154 * U, height - 68 * U, 148 * U, 44 * U, () => exhibitPhoto(RIDES[S.kind], S.kind, '', false), 'main', 15 * U);
+    btn('rdone', '下車', width / 2 + 6 * U, height - 68 * U, 148 * U, 44 * U, () => go('map'), 'blue', 15 * U);
+  }
+};
+function playRide(kind) { if (!store.kidPass) return toast('請先在樂園售票口買票'); go('amuse', { kind }); }
+function buyKid() {
+  if (store.kidPass) return toast('你已經有樂園門票了');
+  const free = store.coins < 5;
+  messageBox('兒童新樂園門票', free ? '金幣不夠，今天招待你免費入園。' : '門票 5 金幣，離開本站前可以一直玩。', free ? '收下' : '購買', () => { if (!free) store.coins -= 5; store.kidPass = true; persist(); toast('快去玩遊樂設施吧！'); }, ['先不要', () => {}]);
+}
+const arriveAt1 = arriveAt;
+arriveAt = function (to) { store.kidPass = false; arriveAt1(to); };
+
+/* ---------- 菜寮：交易所與菜園 ---------- */
+const VEG = { carrot: ['紅蘿蔔', 2, 4], cabbage: ['高麗菜', 3, 6], tomato: ['番茄', 4, 8], corn: ['玉米', 5, 10] };
+function vegPix(k, x, y, s) {
+  s = s || 1;
+  if (k === 'carrot' || k === 'cabbage') return itemPix(k, x, y, s);
+  if (k === 'tomato') { E(x, y, 6 * s, 6 * s, '#d4434f'); R(x - 3 * s, y - 8 * s, 6 * s, 3 * s, C.leaf); R(x - 3 * s, y - 3 * s, 2 * s, 2 * s, C.white); }
+  else if (k === 'corn') { E(x, y - s, 4 * s, 8 * s, '#ffd95e'); for (let i = -6; i < 6; i += 3) R(x - 3 * s, y + i * s, 6 * s, s, C.orange); R(x - 6 * s, y, 3 * s, 8 * s, C.leaf); R(x + 3 * s, y, 3 * s, 8 * s, C.leaf); }
+  else if (k === 'eggplant') { E(x, y + s, 4 * s, 7 * s, '#7a4f9c'); R(x - 3 * s, y - 8 * s, 6 * s, 3 * s, C.leaf); }
+  else { E(x, y, 8 * s, 6 * s, '#e8934a'); R(x - s, y - 9 * s, 2 * s, 4 * s, C.leaf); R(x, y - 5 * s, s, 10 * s, '#c4702f'); }
+}
+function fieldBlock(x, y, w, h, veg) {
+  R(x - 2, y - 2, w + 4, h + 4, C.brown); R(x, y, w, h, '#9c6a40');
+  for (let j = 0; j + 14 <= h; j += 16) { R(x, y + j + 11, w, 3, '#8b5a36'); for (let i = 0; i + 12 <= w; i += 15) vegPix(veg, x + i + 7, y + j + 7, 0.75); }
+}
+function seedSheet() {
+  sheet('蔬菜種子交易所', function (x, y, w) {
+    txt('金幣 ' + store.coins + '　' + Object.keys(VEG).map(k => VEG[k][0] + ' ' + (store.seeds[k] || 0)).join('　'), x + w / 2, y - 4 * U, Math.min(12.5 * U, w / 26), C.brown, CENTER, true);
+    const rows = [...Object.keys(VEG).map(k => [VEG[k][1] + ' 金幣 → ' + VEG[k][0] + '種子', store.coins >= VEG[k][1], () => { if (store.coins < VEG[k][1]) return toast('金幣不夠'); store.coins -= VEG[k][1]; store.seeds[k]++; persist(); }]),
+      ...[['carrot', 'cabbage'], ['cabbage', 'tomato'], ['tomato', 'corn']].map(([a, b]) => ['2 ' + VEG[a][0] + '種子 ⇄ 1 ' + VEG[b][0] + '種子', store.seeds[a] >= 2, () => { if (store.seeds[a] < 2) return toast(VEG[a][0] + '種子不夠'); store.seeds[a] -= 2; store.seeds[b]++; persist(); toast('換到' + VEG[b][0] + '種子'); }])];
+    const step = Math.min(48 * U, (Math.min(height - 20, 600 * U) - 156 * U) / rows.length);
+    rows.forEach((r, i) => btn('sd' + i, r[0], x + 14 * U, y + 18 * U + i * step, w - 28 * U, step - 7 * U, r[2], r[1] ? 'main' : 'off', 14 * U));
+  });
+}
+const GROW = 30;
+function gardenSheet() {
+  sheet('小羊的菜園', function (x, y, w) {
+    txt('種下種子，' + GROW + ' 秒後收成換金幣', x + w / 2, y - 4 * U, 13 * U, C.brown, CENTER, true);
+    for (let i = 0; i < 4; i++) {
+      const bx = x + (i % 2) * w / 2, by = y + 14 * U + Math.floor(i / 2) * 118 * U, p = store.garden[i];
+      pbox(bx + 4 * U, by, w / 2 - 8 * U, 108 * U, '#d9a66c');
+      if (!p) { Object.keys(VEG).forEach((k, j) => btn('plant' + i + '_' + k, VEG[k][0] + ' ' + (store.seeds[k] || 0), bx + 10 * U + (j % 2) * (w / 4 - 9 * U), by + 14 * U + Math.floor(j / 2) * 44 * U, w / 4 - 13 * U, 36 * U, () => { if (!store.seeds[k]) return toast('沒有' + VEG[k][0] + '種子'); store.seeds[k]--; store.garden[i] = { k, at: Date.now() }; persist(); }, store.seeds[k] ? 'main' : 'off', 11.5 * U)); continue; }
+      const left = Math.ceil(GROW - (Date.now() - p.at) / 1000);
+      txt(VEG[p.k][0], bx + w / 4, by + 28 * U, 15 * U, C.ink, CENTER, true);
+      if (left > 0) txt('🌱 還要 ' + left + ' 秒', bx + w / 4, by + 66 * U, 13 * U, C.brown, CENTER, true);
+      else btn('harvest' + i, '收成 +' + VEG[p.k][2] + ' 金幣', bx + 14 * U, by + 52 * U, w / 2 - 28 * U, 40 * U, () => { store.coins += VEG[p.k][2]; store.garden[i] = null; persist(); toast(VEG[p.k][0] + '收成！'); }, 'blue', 13 * U);
+    }
+  }, 440 * U);
+}
+
+/* ---------- 台北車站扭蛋運勢 ---------- */
+const FORTUNES = [[0.1, '大吉', 10, '今天做什麼都順，記得也好好照顧自己。'], [0.2, '中吉', 6, '有人會給你溫暖的幫助。'], [0.25, '小吉', 4, '喝杯熱飲，好心情就來了。'], [0.25, '吉', 2, '慢慢來，一切都在變好。'], [0.2, '末吉', 0, '累了就休息，下一顆會更好。']];
+SCENES.fortune = {
+  zoom: true,
+  enter() { S.t = -1; S.res = null; S.paid = false; },
+  spin() {
+    if (store.coins < 3) return toast('扭一次要 3 金幣');
+    store.coins -= 3; persist(); S.t = 0; S.res = null; S.paid = false; sfx('ride');
+  },
+  update() {
+    if (S.t < 0) return; S.t += DT;
+    if (S.t > 2 && !S.paid) { let r = Math.random(), f = FORTUNES[FORTUNES.length - 1]; for (const q of FORTUNES) { if ((r -= q[0]) <= 0) { f = q; break; } } S.res = f; S.paid = true; store.coins += f[2]; persist(); sfx('win'); }
+  },
+  paint() {
+    const f = Math.round(vh * 0.55), sh = S.t >= 0 && S.t < 1.4 ? Math.round(Math.sin(S.t * 40) * 3) : 0;
+    R(0, 0, vw, vh, '#46567a'); ground(f); stringLights(6, 50, vw - 6);
+    g.save(); g.translate(Math.round(vw / 2 + sh), f - 4); g.scale(1.6, 1.6); building('capsule', 0, 0, '', null); g.restore();
+    if (S.t > 1.3) { const k = Math.min(1, (S.t - 1.3) / 0.7), x = vw / 2 + k * 30, y = f - 24 + k * 44; E(x, y, 10, 10, '#ffd95e'); R(x - 10, y, 20, 2, C.brown); E(x - 3, y - 4, 3, 2, C.white); }
+    drawLamb(vw / 2 - 48, f + 40, 2, 'r', 0);
+  },
+  ui() {
+    topBar('運勢扭蛋'); coinPill(width - 102 * U, 54 * U);
+    if (S.res) { const w = Math.min(width - 30, 360 * U), x = width / 2 - w / 2; panel(x, height - 210 * U, w, 120 * U); txt(S.res[1] + (S.res[2] ? '　金幣 +' + S.res[2] : ''), width / 2, height - 178 * U, 21 * U, C.orange, CENTER, true); para(S.res[3], x + 20 * U, height - 150 * U, w - 40 * U, 14 * U, C.ink, CENTER, false, 22 * U); }
+    if (S.t < 0 || S.res) btn('spin', (S.res ? '再扭一次' : '扭一次') + '（3 金幣）', width / 2 - 100 * U, height - 72 * U, 200 * U, 48 * U, () => this.spin(), 'blue', 16 * U);
+  }
+};
+
+/* ---------- 淡水麥當勞、美食攤 ---------- */
+function snackArt(kind) {
+  return (x, y) => {
+    if (kind === 'burger') { E(x, y - 4, 13, 7, '#e8a04a'); for (const a of [-6, 0, 6]) R(x + a, y - 8, 2, 1, C.cream); R(x - 14, y - 2, 28, 3, C.leaf2); R(x - 13, y + 1, 26, 5, '#8b5a36'); R(x - 14, y + 4, 28, 2, '#ffd95e'); E(x, y + 9, 13, 4, '#e8a04a'); }
+    else if (kind === 'fries') { for (let i = -8; i <= 6; i += 3) R(x + i, y - 13 + Math.abs(i) / 3, 2, 14, '#ffd95e'); R(x - 9, y - 2, 18, 13, '#d45a66'); R(x - 9, y + 2, 18, 2, C.cream); }
+    else if (kind === 'cola') { R(x - 7, y - 6, 14, 17, '#d45a66'); R(x - 8, y - 9, 16, 3, C.white); R(x + 1, y - 15, 2, 7, C.cream2); R(x - 7, y, 14, 3, C.cream); }
+    else if (kind === 'cone') { TRI(x, y + 1, 7, 1, '#e8a04a'); for (let i = 0; i < 12; i++) R(x - 6 + i * 0.5, y + i, 12 - i, 1, '#e8a04a'); E(x, y - 2, 7, 6, C.white); E(x, y - 8, 4, 4, C.white); }
+    else if (kind === 'pepper') { E(x, y + 1, 12, 10, '#d68a47'); E(x, y - 3, 8, 5, '#e8a04a'); for (const [a, b] of [[-5, -4], [1, -6], [5, -2], [-1, -1]]) R(x + a, y + b, 2, 2, C.cream); }
+    else { E(x, y + 3, 13, 8, '#cfd8e8'); E(x, y, 11, 4, '#8b5a36'); R(x - 4, y - 6, 9, 6, '#b98560'); R(x + 4, y - 9, 2, 6, C.cream); }
+  };
+}
+const item = (name, price, art, say) => ({ name, price, art, say: say || '好好吃！' });
+SHOPS.mcd = { title: '麥當勞', who: 'nurse', list: [item('漢堡', 4, snackArt('burger')), item('薯條', 3, snackArt('fries')), item('可樂', 2, snackArt('cola'), '咕嚕咕嚕～'), item('蛋捲冰淇淋', 2, snackArt('cone'))] };
+SHOPS.raohe = { title: '饒河夜市小吃', who: 'seller', list: [item('胡椒餅', 4, snackArt('pepper'), '外酥內香！'), item('藥燉排骨', 5, snackArt('soup'), '暖呼呼～'), SHOPS.food.list[0], SHOPS.food.list[2]] };
+SHOPS.court = { title: '台北車站美食街', who: 'seller', list: [item('漢堡排餐', 5, snackArt('burger')), item('熱湯', 3, snackArt('soup'), '暖呼呼～'), SHOPS.food.list[1], item('可樂', 2, snackArt('cola'), '咕嚕咕嚕～')] };
+SHOPS.drink = { title: '士林夜市點心', who: 'resident', list: [item('冰淇淋', 2, snackArt('cone')), item('汽水', 2, snackArt('cola'), '冰涼！'), SHOPS.food.list[3], item('胡椒餅', 4, snackArt('pepper'))] };
+
+/* ---------- 各站重新配置 ---------- */
+const atPos = (b, x, y) => Object.assign(b, { pos: [x, y] });
+const shop = (id, name, sid, col, x, y) => atPos(B(id, name, 'booth', col, () => go('shop', { id: sid })), x, y);
+const tk = (id, name, style, col, t, x, y) => atPos(T_(id, name, style, col, t), x, y);
+const old = (p, id) => AREAS[p].list.find(b => b.id === id);
+
+/* 大安：百貨與高樓交錯，密集靠中間 */
+['d1', 'd2', 'd3', 'd4', 'd5'].forEach((id, i) => atPos(old('daan', id), i % 2 ? 292 : 188, 764 - i * 132));
+AREAS.daan.deco = () => {
+  const cols = ['#8f8aa8', '#66728f', '#b98560', '#769597', '#7d8fc0'];
+  for (let i = 0; i < 6; i++) { const y = 764 - i * 132, other = i % 2 ? 188 : 292; if (i < 5) building('tower', other, y, cols[i], null); else for (const x of [188, 292]) building('tower', x, y, cols[x % 5], null); building('tower', 108, y - 36, cols[(i + 2) % 5], null); building('tower', 372, y - 36, cols[(i + 4) % 5], null); }
+};
+
+/* 台北車站：美食街與遊戲街 */
+AREAS.main.list = [
+  atPos(old('main', 'meet'), 240, 724),
+  shop('court1', '美食街・熱食', 'court', '#d68a47', 180, 560), shop('court2', '美食街・夜市小點', 'food', '#d45a66', 300, 560),
+  atPos(B('fortune', '遊戲街・運勢扭蛋', 'capsule', '', () => go('fortune')), 180, 410),
+  tk('g_mole', '遊戲街・打地鼠', 'booth', '#57977a', task('whack', '車站打地鼠', { coins: 5 }, 'rabbit'), 300, 410),
+  tk('g_ball', '遊戲街・彈珠台', 'booth', '#5f83c4', task('timing', '車站彈珠台', { coins: 5 }, 'gem'), 180, 270),
+  tk('g_simon', '遊戲街・節奏燈', 'booth', '#8b6fae', task('simon', '節奏燈', { coins: 5 }, ['star', 'bulb', 'bell', 'gem']), 300, 270)
+];
+AREAS.main.decor = 'lights';
+
+/* 士林：出站就是夜市，科學館、天文館、新樂園在更裡面 */
+AREAS.shilin.list = [
+  shop('s1', '夜市小吃', 'food', '#d45a66', 180, 744), shop('s5', '夜市點心', 'drink', '#d68a47', 300, 744),
+  atPos(B('sring', '套圈圈', 'booth', '#57977a', () => go('ring')), 180, 648), atPos(B('sball', '射氣球', 'booth', '#5f83c4', () => go('balloon')), 300, 648),
+  tk('smole', '夜市打地鼠', 'booth', '#8b6fae', task('whack', '夜市打地鼠', { coins: 4 }, 'hedgehog'), 180, 552),
+  atPos(old('shilin', 's2'), 180, 420), atPos(old('shilin', 's3'), 300, 330),
+  atPos(B('kid', '兒童新樂園', 'arch', '', () => enterSub('kidland', 240, 870, '先到售票口買票喔')), 240, 200)
+];
+AREAS.shilin.signY = 786; AREAS.shilin.deco = () => { for (const y of [500, 600, 696, 800]) stringLights(130, y, 350); };
+AREAS.kidland = { title: '兒童新樂園', hub: 'none', decor: 'lights', list: [
+  atPos(B('ktk', '樂園售票口', 'booth', '#d45a66', () => buyKid()), 180, 760),
+  atPos(B('kmaze', '樂園迷宮', 'gate', '', playTask(task('maze', '樂園迷宮', { coins: 4 }, 'star'))), 300, 760),
+  atPos(B('kferris', '摩天輪', 'ferris', '', () => playRide('ferris')), 180, 610),
+  atPos(B('kcar', '旋轉木馬', 'carousel', '', () => playRide('carousel')), 300, 610),
+  atPos(B('kcoast', '雲霄飛車', 'coaster', '', () => playRide('coaster')), 180, 450),
+  atPos(B('kpirate', '海盜船', 'pirate', '', () => playRide('pirate')), 300, 450),
+  atPos(B('kback', '回士林站', 'arch', '', () => enterSub('shilin', 240, 250)), 240, 880)
+] };
+
+/* 行天宮 */
+old('xingtian', 'temple').act = () => go('pray');
+old('xingtian', 'lib').act = () => go('indoor', { room: 'lib', floor: 0 });
+old('xingtian', 'bike').act = playTask(task('bikecoin', '河堤騎單車', {}, 'bike'));
+
+/* 板橋：中央一棵大聖誕樹，周圍燈展可合照 */
+const expo = (id, name, style, t, x, y) => atPos(B(id, name, style, '', () => spotMenu(name, '亮晶晶的燈展！要和它合照嗎？', () => exhibitPhoto(name, style, '', true), t)), x, y);
+AREAS.banqiao.list = [
+  expo('tree', '大聖誕樹', 'bigtree', task('simon', '點亮聖誕樹', { diamond: 1 }, ['bulb', 'bell', 'star', 'sock']), 240, 620),
+  expo('snow', '雪人燈', 'snowman', null, 180, 744), expo('gift', '禮物盒燈', 'giftlight', task('catch', '接住聖誕禮物', { diamond: 1 }, { good: ['bell', 'sock', 'star'], bad: ['crow'] }), 300, 744),
+  expo('deer', '麋鹿燈', 'reindeer', task('find', '尋找鈴鐺', { diamond: 1 }, { target: 'bell', others: ['bulb', 'sock', 'star', 'hat'] }), 170, 390), expo('arch', '星光拱門', 'arch', null, 310, 390)
+];
+AREAS.banqiao.signY = 786; AREAS.banqiao.deco = () => { for (const y of [280, 470, 690]) stringLights(100, y, 380); };
+
+/* 菜寮：大片菜田、住家、種子交易所 */
+const chat = (name, line) => () => messageBox(name, line, '掰掰', () => {});
+AREAS.cailiao.list = [
+  atPos(old('cailiao', 'f1'), 180, 752), atPos(old('cailiao', 'f2'), 300, 752),
+  atPos(B('seed', '種子交易所', 'booth', '#57977a', () => seedSheet()), 180, 576), atPos(old('cailiao', 'f3'), 300, 576),
+  atPos(B('h1', '阿珠阿嬤家', 'home', '#b4503f', chat('阿珠阿嬤', '今年的高麗菜長得很漂亮，有空來幫忙啊！')), 180, 400), atPos(B('h2', '大順叔叔家', 'home', '#5f83c4', chat('大順叔叔', '到交易所換種子，回菜園種下去就能收成。')), 300, 400),
+  atPos(B('garden', '小羊的菜園', 'farm', '', () => gardenSheet()), 240, 224)
+];
+AREAS.cailiao.signY = 802; AREAS.cailiao.deco = () => {
+  const vs = ['cabbage', 'carrot', 'tomato', 'corn', 'eggplant', 'pumpkin'];
+  [[592, 0], [418, 2], [242, 4]].forEach(([y, k]) => { fieldBlock(96, y, 122, 64, vs[k]); fieldBlock(262, y, 122, 64, vs[k + 1]); });
+  [180, 350, 520, 690].forEach((y, i) => { fieldBlock(22, y, 62, 110, vs[i]); fieldBlock(398, y, 62, 110, vs[5 - i]); });
+};
+
+/* 動物園：前區＋更遠的深處，都有草叢 */
+AREAS.zoo.list.push(atPos(B('deep', '往動物園深處', 'arch', '', () => { if (!store.zooPass) return toast('請先到售票口買門票'); enterSub('zoo2', 240, 870, '深處還有更多動物！'); }), 240, 220));
+AREAS.zoo.bushes = [[206, 672], [280, 510], [196, 330], [332, 300]];
+const zooView = (id, name, sprite, line, x, y) => atPos(B(id, name, 'zoo', sprite, () => messageBox(name, line, '合照', () => exhibitPhoto(name, 'zoo', sprite, false), ['離開', () => {}])), x, y);
+AREAS.zoo2 = { title: '動物園深處', hub: 'none', decor: 'trees', list: [
+  zooView('ele', '大象區', 'elephant', '大象用長鼻子跟你打招呼！', 180, 740), zooView('gir', '長頸鹿區', 'giraffe', '長頸鹿低下頭看著小羊。', 300, 640),
+  zooView('mon', '猴子區', 'monkey', '小猴子盪來盪去！', 180, 500), zooView('koa', '無尾熊區', 'koala', '無尾熊抱著樹打瞌睡。', 300, 380),
+  atPos(T_('z2t', '飼育員任務', 'booth', '#57977a', task('catch', '準備動物點心', { ore: 2 }, { good: ['apple', 'carrot', 'cabbage'], bad: ['crow'] })), 180, 280),
+  atPos(B('zback', '回動物園入口', 'arch', '', () => enterSub('zoo', 240, 260)), 240, 880)
+], bushes: [[292, 790], [190, 610], [290, 510], [200, 390], [310, 230]] };
+
+/* 台大醫院：附近住家＋救護車 */
+atPos(old('ntuh', 'hosp'), 240, 640); old('ntuh', 'hosp').act = () => go('indoor', { room: 'hosp', floor: 0 });
+AREAS.ntuh.signY = 800; AREAS.ntuh.deco = () => { for (const [x, y, c] of [[172, 780, '#b4503f'], [316, 760, '#5f83c4'], [130, 640, '#57977a'], [352, 630, '#d68a47'], [160, 470, '#8b6fae'], [320, 450, '#b4503f'], [190, 310, '#5f83c4'], [300, 290, '#57977a']]) house(x, y, c); };
+function ambulancePix(x, y, flash) {
+  shadowE(x, y, 22); R(x - 22, y - 26, 36, 22, C.white); R(x + 14, y - 20, 10, 16, C.white); R(x + 15, y - 18, 7, 7, '#a8d8ff'); R(x - 22, y - 12, 46, 4, '#d45a66');
+  R(x - 10, y - 24, 4, 11, '#d45a66'); R(x - 13, y - 21, 10, 4, '#d45a66'); R(x - 6, y - 31, 6, 5, flash ? '#ff5a5a' : '#5f83c4'); R(x + 2, y - 31, 6, 5, flash ? '#5f83c4' : '#ff5a5a');
+  for (const a of [-13, 14]) { E(x + a, y - 3, 5, 5, C.ink); E(x + a, y - 3, 2, 2, C.stone); }
+}
+/* 松山：饒河夜市 */
+AREAS.songshan.list = [
+  shop('n1', '胡椒餅・藥燉排骨', 'raohe', '#d68a47', 180, 728), shop('n5', '夜市小吃', 'food', '#d45a66', 300, 728),
+  atPos(old('songshan', 'n2'), 180, 610), atPos(old('songshan', 'n3'), 300, 610), atPos(old('songshan', 'n4'), 180, 492),
+  atPos(B('nring', '套圈圈攤', 'booth', '#c46a55', () => go('ring')), 300, 492), atPos(B('nball', '射氣球攤', 'booth', '#5f83c4', () => go('balloon')), 180, 374),
+  shop('n6', '冰品點心', 'drink', '#86aee8', 300, 374)
+];
+AREAS.songshan.noSign = true; AREAS.songshan.deco = () => { for (const y of [306, 424, 542, 660, 786]) stringLights(120, y, 360); for (const x of [176, 300]) R(x, 806, 5, 44, '#b4503f'); R(166, 794, 148, 20, C.brown); R(168, 796, 144, 16, '#d45a66'); g.fillStyle = C.cream; g.font = 'bold 13px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('饒 河 夜 市', 240, 805); };
+
+/* 淡水：古蹟＋麥當勞 */
+const site = (id, name, style, col, info, t, x, y) => atPos(B(id, name, style, col, () => messageBox(name, info, '合照', () => exhibitPhoto(name, style, col, false), ['闖關任務', () => go('task', { t, back: ['map', {}] })])), x, y);
+AREAS.tamsui.list = [
+  atPos(B('mcd', '麥當勞', 'burger', '', () => go('shop', { id: 'mcd' })), 180, 744), atPos(old('tamsui', 'cvs'), 300, 744),
+  site('red', '紅毛城', 'fort', '', '西班牙人 1628 年在此建城，後來荷蘭人重建，之後曾是英國領事館。', task('slide', '紅毛城拼圖', { coins: 5 }, 'fort'), 180, 580),
+  site('gun', '滬尾礮臺', 'gate', '', '清朝時由劉銘傳主持興建，1886 年建成，守衛淡水港。', task('maze', '礮臺探險', { coins: 5 }, 'gem'), 300, 580),
+  site('white', '小白宮', 'museum', '#d45a66', '前清淡水關稅務司官邸，白色迴廊很有特色。', task('find', '尋找迴廊寶物', { coins: 5 }, { target: 'gem', others: ['book', 'cup', 'hat', 'bell'] }), 180, 420),
+  atPos(old('tamsui', 'bus'), 300, 420)
+];
+
+HELP.push(
+  ['室內與電梯', '圖書館和醫院可以用方向鍵走動，或點物品名稱讓小羊走過去。點電梯可以選樓層。圖書館的書可以翻開看，沙發和桌椅可以坐。'],
+  ['音樂與新玩法', '地圖上的「音樂」鍵可以開關聲音。行天宮拜拜可得 5～30 金幣；菜寮可換種子、到菜園收成；兒童新樂園要買票。草叢找過後會慢慢長回來。']
+);
+
+/* =========================================================
+   第六版：松山機場與四座島、淡水公車、日夜、全地區地圖
+   ========================================================= */
+Object.assign(store, { night: false, barn: {}, shells: 0, smallFish: 0, ranch: { cow: 0, pig: 0, chicken: 0 }, lands: {} });
+AIR.push(['keelung', '基隆', 6], ['tainan', '台南', 10]);
+const ticketList0 = ticketList;
+ticketList = function (type) { return type === 'airBack' ? [['airport', '松山機場', 8]] : ticketList0(type); };
+const placeName0 = placeName;
+placeName = function (id) { return AREAS[id] ? AREAS[id].title.replace(/站$/, '') : placeName0(id); };
+recolor('foreignA', 'villager', { h: 'y', t: 'B', g: 'r', G: 'R' });
+recolor('foreignB', 'keeper', { h: 'Y', b: 'g', B: 'G' });
+recolor('granny', 'resident', { h: 's' });
+
+/* ---------- 共用小工具 ---------- */
+const spot = (id, name, x, y, lab, art, act) => ({ id, name, x, y, lab, art, act });
+const bspot = (id, name, style, col, x, y, act) => spot(id, name, x, y, (BH[style] || 60) - 4, (px, py) => building(style, px, py - 4, col, null), act);
+const npc = (id, name, who, x, y, act) => spot(id, name, x, y, 36, (px, py) => person(who, px, py - 4), act);
+const busTo = to => { modal = null; go('ride', { mode: 'bus', to }); };
+function airSpots(y) {
+  return [bspot('tk', '機場售票櫃台', 'booth', '#86aee8', 180, y, () => boothSheet('airBack')),
+    bspot('gate', '登機口（回松山機場）', 'airport', '', 300, y, () => board('air', 'main'))];
+}
+const board0 = board;
+board = function (mode, to) {
+  if (mode === 'air' && to === 'main' && AREAS[store.place] && AREAS[store.place].isle) to = 'airport';
+  board0(mode, to);
+};
+function hsrSpots(y) {
+  return [bspot('hsrtk', '高鐵售票口', 'booth', '#d68a47', 110, y, () => boothSheet('hsrBack')),
+    bspot('hsrgate', '高鐵入口（回台北）', 'hall', '', 370, y, () => board('hsr', 'main'))];
+}
+
+/* ---------- 新建築 ---------- */
+function roofPix(x, y, w, col) { for (let i = 0; i < 12; i++) R(x - w / 2 - 6 + i * 1.6, y - i, w + 12 - i * 3.2, 1, i % 4 ? col : C.brown); R(x - w / 2 - 9, y - 3, 4, 3, col); R(x + w / 2 + 5, y - 3, 4, 3, col); }
+function arched(x, y, w, h, c) { R(x - w / 2, y - h + w / 2, w, h - w / 2, c); E(x, y - h + w / 2, w / 2, w / 2, c); }
+Object.assign(NEWB, {
+  terminal: (x, y) => { R(x - 78, y - 56, 156, 56, C.brown); R(x - 76, y - 54, 152, 54, '#eef2f6'); for (let i = 0; i < 19; i++) R(x - 80 + i * 8.4, y - 66 + Math.abs(i - 9) * 0.9, 9, 12, '#5f83c4'); for (let i = 0; i < 9; i++) R(x - 70 + i * 16, y - 44, 12, 22, store.night ? '#ffe38a' : '#a8d8ff'); R(x - 14, y - 20, 28, 20, '#86aee8'); R(x - 1, y - 20, 2, 20, C.white); signText('松山機場', x, y - 78); },
+  ctower: (x, y) => { R(x - 8, y - 78, 16, 78, '#cfd8e8'); R(x + 2, y - 78, 6, 78, '#8f8aa8'); R(x - 18, y - 96, 36, 20, C.brown); R(x - 16, y - 94, 32, 12, store.night ? '#ffe38a' : '#a8d8ff'); R(x - 2, y - 108, 4, 12, C.stone); R(x - 3, y - 112, 6, 5, Math.floor(T * 2) % 2 ? C.pink : C.white); },
+  lighthouse: (x, y) => { E(x, y - 4, 34, 10, '#8f8aa8'); for (let i = 0; i < 92; i++) { const w = 17 - i * 0.08; R(x - w, y - 8 - i, w * 2, 1, C.white); R(x + w * 0.45, y - 8 - i, w * 0.55, 1, '#dcd3e6'); } arched(x, y - 8, 12, 18, '#8b5a36'); for (const a of [42, 70]) R(x - 3, y - a, 6, 8, '#a8d8ff'); R(x - 17, y - 104, 34, 4, C.ink); R(x - 10, y - 120, 20, 16, '#ffe38a'); R(x - 1, y - 120, 2, 16, C.ink); TRI(x, y - 134, 13, 14, '#d45a66'); if (store.night) { const q = T * 1.3; g.globalAlpha = 0.25; for (let r = 10; r < 90; r += 4) E(x + Math.cos(q) * r, y - 112 + Math.sin(q) * r * 0.25, 2 + r * 0.07, 1 + r * 0.04, '#fff3a8'); g.globalAlpha = 1; } },
+  redfort: (x, y) => { R(x - 42, y - 30, 84, 30, '#b4503f'); for (let j = 0; j < 30; j += 6) for (let i = -42 + (j % 12 ? 4 : 0); i < 40; i += 9) R(x + i, y - 30 + j, 1, 6, '#9E3848'); R(x - 24, y - 56, 48, 26, C.cream); roofPix(x, y - 56, 48, '#d68a47'); arched(x, y, 14, 20, C.ink); for (const a of [-16, 10]) R(x + a, y - 50, 7, 10, '#a8d8ff'); },
+  bigfort: (x, y) => { R(x - 44, y - 36, 88, 36, '#a87648'); for (let i = -44; i < 40; i += 14) R(x + i, y - 44, 9, 8, '#a87648'); arched(x, y, 24, 28, C.ink); for (const a of [-32, 28]) arched(x + a, y - 10, 8, 16, '#6b3a30'); R(x - 14, y - 66, 28, 24, '#b4503f'); roofPix(x, y - 66, 28, '#57977a'); },
+  confu: (x, y) => { R(x - 42, y - 32, 84, 32, '#b4503f'); roofPix(x, y - 32, 84, '#d68a47'); R(x - 26, y - 54, 52, 12, '#b4503f'); roofPix(x, y - 54, 52, '#d68a47'); for (const a of [-30, -10, 10, 30]) R(x + a - 2, y - 30, 4, 30, C.brown); R(x - 7, y - 22, 14, 22, C.ink); R(x - 10, y - 50, 20, 7, C.cream); },
+  oldshop: (x, y, col) => { R(x - 30, y - 58, 60, 58, C.brown); R(x - 28, y - 56, 56, 56, col || '#e8c078'); for (const a of [-18, 6]) { arched(x + a + 6, y - 32, 12, 18, C.cream); R(x + a + 3, y - 46, 6, 12, '#86aee8'); } R(x - 24, y - 26, 48, 26, '#8b5a36'); for (let i = -22; i < 22; i += 7) R(x + i, y - 24, 2, 24, C.brown); R(x - 30, y - 30, 60, 5, '#d45a66'); TRI(x, y - 70, 18, 12, col || '#e8c078'); },
+  banyan: (x, y) => { house(x, y, '#b4503f'); for (const [a, b, r] of [[-28, -52, 17], [0, -68, 24], [28, -50, 18]]) bush(x + a, y + b, r, r * 0.75, C.grass3, C.grass2, C.leaf, x + a); for (const a of [-30, -18, 22, 32]) LINE(x + a, y - 48, x + a + 4, y - 4, '#8b5a36', 2); },
+  guard: (x, y) => { R(x - 20, y - 36, 40, 36, C.brown); R(x - 18, y - 34, 36, 34, C.cream); R(x - 24, y - 42, 48, 7, '#57977a'); R(x - 13, y - 28, 26, 14, '#a8d8ff'); person('keeper', x, y - 14); R(x - 18, y - 14, 36, 14, C.cream2); signText('警衛室', x, y - 52); },
+  maingate: (x, y) => { for (const a of [-62, 44]) { R(x + a, y - 64, 18, 64, '#b98560'); R(x + a - 3, y - 70, 24, 7, C.cream); lanternPix(x + a + 9, y - 38); } R(x - 50, y - 62, 100, 18, C.brown); R(x - 48, y - 60, 96, 14, C.cream); signText('淡江大學', x, y - 53); },
+  jingsheng: (x, y) => { R(x - 46, y - 104, 92, 104, C.brown); R(x - 44, y - 102, 88, 102, '#d9a66c'); for (let r = 0; r < 4; r++) for (let i = 0; i < 6; i++) arched(x - 35 + i * 14, y - 76 + r * 18, 8, 13, store.night && (i + r) % 3 ? '#ffe38a' : '#a8d8ff'); roofPix(x, y - 104, 92, '#57977a'); R(x - 14, y - 20, 28, 20, '#8b5a36'); signText('驚聲大樓', x, y - 124); },
+  parkmap: (x, y) => { for (const a of [-22, 19]) R(x + a, y - 20, 4, 20, C.brown); R(x - 30, y - 54, 60, 38, C.brown); R(x - 28, y - 52, 56, 34, '#cfe8c6'); LINE(x - 22, y - 24, x, y - 40, C.path, 3); LINE(x, y - 40, x + 22, y - 30, C.path, 3); for (const [a, b, c] of [[-18, -44, '#d45a66'], [12, -46, '#5f83c4'], [18, -26, '#d68a47'], [-6, -30, '#8b6fae']]) E(x + a, y + b, 4, 4, c); },
+  busstop: (x, y, col) => { R(x - 28, y - 48, 56, 8, col || '#d45a66'); for (const a of [-24, 21]) R(x + a, y - 40, 3, 40, C.stone); R(x - 20, y - 16, 40, 4, '#8b5a36'); R(x - 18, y - 12, 3, 12, C.brown); R(x + 15, y - 12, 3, 12, C.brown); R(x + 28, y - 36, 14, 14, C.cream); R(x + 34, y - 22, 2, 22, C.stone); R(x + 31, y - 32, 8, 3, col || '#d45a66'); },
+  stall: (x, y, col) => { for (const a of [-28, 25]) R(x + a, y - 38, 3, 38, C.brown); for (let i = 0; i < 10; i++) R(x - 32 + i * 6.4, y - 48, 7, 12, i % 2 ? C.cream : col || '#d45a66'); R(x - 30, y - 18, 60, 18, '#9c6a40'); R(x - 32, y - 21, 64, 4, C.top); for (let i = 0; i < 6; i++) vegPix(['carrot', 'cabbage', 'tomato', 'corn', 'eggplant', 'pumpkin'][i], x - 24 + i * 10, y - 27, 0.6); },
+  crane: (x, y) => { R(x - 5, y - 96, 10, 96, '#d68a47'); for (let i = 8; i < 92; i += 12) LINE(x - 5, y - i, x + 5, y - i - 10, C.brown, 1); R(x - 20, y - 102, 74, 7, '#d68a47'); const k = x + 34 + Math.sin(T * 0.6) * 14; LINE(k, y - 95, k, y - 60, C.ink, 1); itemPix('crate', k, y - 54, 1); }
+});
+Object.assign(BH, { terminal: 108, ctower: 120, lighthouse: 144, redfort: 74, bigfort: 84, confu: 74, oldshop: 78, banyan: 98, guard: 60, maingate: 78, jingsheng: 130, parkmap: 62, busstop: 58, stall: 56, crane: 110 });
+
+/* ---------- 可收成的蔬菜（菜寮、綠島牧場） ---------- */
+const PRODUCE = { carrot: ['紅蘿蔔', 1], cabbage: ['高麗菜', 2], tomato: ['番茄', 2], corn: ['玉米', 2], eggplant: ['茄子', 2], pumpkin: ['南瓜', 3] };
+const PLANTS = {}, FARMERS = {}; let pops = [];
+function plantBlock(place, x, y, w, h, veg) {
+  R(x - 2, y - 2, w + 4, h + 4, C.brown); R(x, y, w, h, '#9c6a40');
+  for (let j = 0; j + 14 <= h; j += 16) { R(x, y + j + 11, w, 3, '#8b5a36'); for (let i = 0; i + 12 <= w; i += 15) PLANTS[place].push({ x: x + i + 7, y: y + j + 7, veg, at: 0 }); }
+}
+function harvest(p, byLamb) {
+  if (T < p.at) return false;
+  p.at = T + 20 + Math.random() * 10; store.barn[p.veg] = (store.barn[p.veg] || 0) + 1;
+  if (byLamb) { sfx('get'); pops.push({ x: p.x, y: p.y, t: T, s: PRODUCE[p.veg][0] + '+1' }); }
+  persist0(); return true;
+}
+function newFarmers(place, list) { FARMERS[place] = list.map((q, i) => ({ x: q[0], y: q[1], home: q, who: i % 2 ? 'villager' : 'farmer', goal: null, rest: i * 1.5 })); }
+function stepFarmers(place) {
+  for (const f of FARMERS[place] || []) {
+    if (f.rest > 0) { f.rest -= DT; continue; }
+    if (!f.goal) { const near = PLANTS[place].filter(p => T >= p.at && Math.hypot(p.x - f.home[0], p.y - f.home[1]) < 110); f.goal = near.length ? near[Math.floor(Math.random() * near.length)] : null; if (!f.goal) { f.rest = 2; continue; } }
+    const dx = f.goal.x - f.x, dy = f.goal.y + 6 - f.y, L = Math.hypot(dx, dy);
+    if (L < 3) { if (harvest(f.goal)) pops.push({ x: f.x, y: f.y - 16, t: T, s: '收成！' }); f.goal = null; f.rest = 3; continue; }
+    f.x += dx / L * 22 * DT; f.y += dy / L * 22 * DT;
+  }
+}
+function produceText() { const a = Object.keys(PRODUCE).filter(k => store.barn[k]).map(k => PRODUCE[k][0] + ' ' + store.barn[k]); return a.length ? a.join('　') : '（目前沒有蔬菜）'; }
+function sellSheet(title, bonus, say) {
+  sheet(title, function (x, y, w) {
+    para(say, x, y - 8 * U, w, 12.5 * U, C.brown, CENTER, false, 18 * U);
+    txt('金幣 ' + store.coins, x + w / 2, y + 36 * U, 14 * U, C.orange, CENTER, true);
+    const keys = Object.keys(PRODUCE), step = Math.min(48 * U, (Math.min(height - 20, 600 * U) - 230 * U) / (keys.length + 1));
+    let total = 0;
+    keys.forEach((k, i) => { const n = store.barn[k] || 0, v = n * (PRODUCE[k][1] + bonus); total += v; btn('sell_' + k, PRODUCE[k][0] + ' × ' + n + '　→ ' + v + ' 金幣', x + 14 * U, y + 52 * U + i * step, w - 28 * U, step - 7 * U, () => { if (!n) return toast('沒有' + PRODUCE[k][0]); store.coins += v; store.barn[k] = 0; persist(); }, n ? 'main' : 'off', 14 * U); });
+    btn('sellall', '全部出貨 → ' + total + ' 金幣', x + 14 * U, y + 52 * U + keys.length * step, w - 28 * U, step - 7 * U, () => { if (!total) return toast('沒有蔬菜可以出貨'); store.coins += total; store.barn = {}; persist(); toast('出貨完成！'); }, total ? 'blue' : 'off', 15 * U);
+  });
+}
+function barnSheet() {
+  sheet('豐收倉庫', function (x, y, w) {
+    Object.keys(PRODUCE).forEach((k, i) => {
+      const cx = x + (i % 2) * w / 2, cy = y + Math.floor(i / 2) * 76 * U;
+      pbox(cx + 4 * U, cy, w / 2 - 8 * U, 68 * U, '#f4e0c6');
+      txt(PRODUCE[k][0], cx + w / 4, cy + 22 * U, 15 * U, C.ink, CENTER, true);
+      txt(String(store.barn[k] || 0), cx + w / 4, cy + 48 * U, 20 * U, C.orange, CENTER, true);
+    });
+    para('點菜田裡的蔬菜就能收成，農民也會幫忙。拿去阿嬤家或叔叔家出貨賺金幣。', x + 8 * U, y + 236 * U, w - 16 * U, 12.5 * U, C.brown, CENTER, false, 19 * U);
+    btn('pack_task', '蔬果裝箱任務', x + 40 * U, y + 296 * U, w - 80 * U, 40 * U, () => { modal = null; go('task', { t: BOX_TASK, back: ['map', {}] }); }, 'blue', 14 * U);
+  }, 480 * U);
+}
+const BOX_TASK = task('sort', '蔬果裝箱', { coins: 4 }, { q: '蔬菜放左邊，水果放右邊', a: ['蔬菜箱', ['carrot', 'cabbage']], b: ['水果箱', ['apple']] });
+
+/* 菜寮重新整理 */
+Object.assign(old('cailiao', 'f3'), { name: '豐收倉庫', act: () => barnSheet() });
+Object.assign(old('cailiao', 'h1'), { name: '阿嬤家（出貨口）', act: () => sellSheet('阿嬤家出貨口', 0, '阿嬤：辛苦啦！菜拿來給我，阿嬤跟你收。') });
+Object.assign(old('cailiao', 'h2'), { name: '叔叔家（出貨口）', act: () => sellSheet('叔叔家出貨口', 0, '叔叔：新鮮的菜我全部都收！') });
+AREAS.cailiao.deco = () => {
+  PLANTS.cailiao = [];
+  const vs = ['cabbage', 'carrot', 'tomato', 'corn', 'eggplant', 'pumpkin'];
+  [[592, 0], [418, 2], [242, 4]].forEach(([y, k]) => { plantBlock('cailiao', 96, y, 122, 64, vs[k]); plantBlock('cailiao', 262, y, 122, 64, vs[k + 1]); });
+  [180, 350, 520, 690].forEach((y, i) => { plantBlock('cailiao', 22, y, 62, 110, vs[i]); plantBlock('cailiao', 398, y, 62, 110, vs[5 - i]); });
+  newFarmers('cailiao', [[150, 640], [320, 640], [160, 460], [320, 290]]);
+};
+
+/* ---------- 樂園地圖（取代迷宮遊戲） ---------- */
+function parkSheet() {
+  sheet('兒童新樂園地圖', function (x, y, w, h) {
+    const H = Math.min(h - 8 * U, 380 * U);
+    pbox(x, y - 6 * U, w, H, '#cfe8c6');
+    noFill(); stroke(C.path); strokeWeight(12 * U); beginShape(); for (const [a, b] of [[0.5, 0.95], [0.3, 0.8], [0.7, 0.8], [0.7, 0.52], [0.3, 0.52], [0.3, 0.2], [0.7, 0.2]]) vertex(x + a * w, y + b * H); endShape(); noStroke();
+    [['kback', '出口・回士林', 0.5, 0.93], ['ktk', '售票口', 0.24, 0.79], ['kmaze', '你在這裡看地圖', 0.76, 0.79], ['kferris', '摩天輪', 0.24, 0.55], ['kcar', '旋轉木馬', 0.76, 0.55], ['kcoast', '雲霄飛車', 0.24, 0.22], ['kpirate', '海盜船', 0.76, 0.22]].forEach(([id, n, a, b]) => {
+      fill(['#d45a66', '#5f83c4', '#d68a47', '#8b6fae'][id.length % 4]); circle(x + a * w, y + b * H - 24 * U, 18 * U);
+      btn('pk_' + id, n, x + a * w - w * 0.21, y + b * H - 14 * U, w * 0.42, 32 * U, () => { const s = SPOTS.find(q => q.id === id); modal = null; if (s && id !== 'kmaze') lamb.target = s; }, id === 'kmaze' ? 'blue' : 'soft', 13 * U);
+    });
+  }, 520 * U);
+}
+Object.assign(old('kidland', 'kmaze'), { name: '樂園地圖', style: 'parkmap', col: '', act: () => parkSheet() });
+
+/* ---------- 松山機場 ---------- */
+AREAS.songshan.list.push(atPos(B('toair', '松山機場', 'terminal', '', () => enterSub('airport', 240, 870, '先到售票櫃台買機票')), 240, 236));
+
+/* ---------- 淡水公車 ---------- */
+const BUS = {
+  r27: { name: '紅27', col: '#d45a66', stops: [['tamsui', '淡水站'], ['beidan', '北淡水'], ['dusk', '黃昏市場'], ['tkupark', '淡江大學（停車場）']] },
+  r28: { name: '紅28', col: '#5f83c4', stops: [['tamsui', '淡水站'], ['denggong', '鄧公里'], ['xuefu', '學府路口'], ['jingsheng', '淡江大學（驚聲大樓）']] }
+};
+function busSheet(key) {
+  const r = BUS[key];
+  sheet(r.name + ' 公車（免費搭乘）', function (x, y, w) {
+    r.stops.forEach((s, i) => {
+      const here = store.place === s[0], yy = y + i * 62 * U;
+      R2(x + 22 * U, yy, 5 * U, 62 * U, r.col); fill(here ? C.orange : C.cream); circle(x + 24 * U, yy + 25 * U, 17 * U);
+      btn('bus_' + s[0], (i ? '第 ' + i + ' 站　' : '起點　') + s[1] + (here ? '（目前）' : ''), x + 46 * U, yy + 4 * U, w - 52 * U, 46 * U, () => { if (here) return toast('你就在這一站'); busTo(s[0]); }, here ? 'off' : 'main', 14 * U);
+    });
+  }, 410 * U);
+}
+const stopSpot = (key, x, y) => bspot('stop' + key, BUS[key].name + '公車站', 'busstop', BUS[key].col, x, y, () => busSheet(key));
+AREAS.tamsui.list = AREAS.tamsui.list.filter(b => b.id !== 'bus');
+AREAS.tamsui.list.push(atPos(B('bus27', '紅27公車站', 'busstop', BUS.r27.col, () => busSheet('r27')), 300, 420), atPos(B('bus28', '紅28公車站', 'busstop', BUS.r28.col, () => busSheet('r28')), 240, 280));
+Object.assign(old('tku', 'bus2'), { name: '公車站（紅27／紅28）', act: () => messageBox('公車站', '要搭哪一路公車？', '紅27', () => busSheet('r27'), ['紅28', () => busSheet('r28')]) });
+
+/* 空島：蓋房子、種田 */
+const BUILDS = { house: ['小木屋', 10, 0, '#b4503f'], home: ['小洋房', 15, 10, '#5f83c4'], stall: ['小攤位', 8, 8, '#57977a'], lighthouse: ['小燈塔', 30, 20, ''] };
+function land(p) { return store.lands[p] || (store.lands[p] = []); }
+function landSheet(p, i) {
+  const q = land(p)[i];
+  if (q && q.b) return messageBox(BUILDS[q.b][0], '這是你蓋的建築。要拆掉重蓋嗎？（材料不退回）', '保留', () => {}, ['拆掉', () => { land(p)[i] = null; persist(); }]);
+  if (q && q.v) {
+    const left = Math.ceil(30 - (Date.now() - q.at) / 1000);
+    if (left > 0) return toast(VEG[q.v][0] + '還要 ' + left + ' 秒長大');
+    store.barn[q.v] = (store.barn[q.v] || 0) + 6; land(p)[i] = null; persist(); return toast(VEG[q.v][0] + '收成 6 個，放進倉庫！');
+  }
+  sheet('這塊空地要做什麼？', function (x, y, w) {
+    txt('木頭 ' + store.wood + '　金幣 ' + store.coins, x + w / 2, y - 6 * U, 13 * U, C.brown, CENTER, true);
+    const bw = (w - 10 * U) / 2;
+    Object.entries(BUILDS).forEach(([k, b], n) => { const ok = store.wood >= b[1] && store.coins >= b[2]; btn('bd_' + k, b[0] + '（木' + b[1] + (b[2] ? '・幣' + b[2] : '') + '）', x + (n % 2) * (bw + 10 * U), y + 12 * U + Math.floor(n / 2) * 48 * U, bw, 40 * U, () => { if (!ok) return toast('木頭或金幣不夠'); store.wood -= b[1]; store.coins -= b[2]; land(p)[i] = { b: k }; persist(); modal = null; sfx('chop'); }, ok ? 'main' : 'off', 13 * U); });
+    txt('種田（用種子，30 秒後收成）', x + w / 2, y + 128 * U, 13.5 * U, C.ink, CENTER, true);
+    Object.keys(VEG).forEach((k, n) => btn('sow_' + k, VEG[k][0] + '種子 ' + (store.seeds[k] || 0), x + (n % 2) * (bw + 10 * U), y + 146 * U + Math.floor(n / 2) * 48 * U, bw, 40 * U, () => { if (!store.seeds[k]) return toast('沒有種子，先到黃昏市場或菜寮買'); store.seeds[k]--; land(p)[i] = { v: k, at: Date.now() }; persist(); modal = null; }, store.seeds[k] ? 'blue' : 'off', 13 * U));
+  }, 420 * U);
+}
+function plotSpot(p, i, x, y) {
+  return spot('land' + i, '空地 ' + (i + 1), x, y, 70, (px, py) => {
+    const q = land(p)[i];
+    if (q && q.b) return building(q.b, px, py - 4, BUILDS[q.b][3], null);
+    R(px - 32, py - 36, 64, 36, q ? '#9c6a40' : C.path3); R(px - 32, py - 36, 64, 2, C.brown); R(px - 32, py - 2, 64, 2, C.brown); R(px - 32, py - 36, 2, 36, C.brown); R(px + 30, py - 36, 2, 36, C.brown);
+    if (q) { const k = Math.min(1, (Date.now() - q.at) / 30000); for (let j = 0; j < 8; j++) { const a = px - 23 + (j % 4) * 15, b = py - 26 + Math.floor(j / 4) * 15; if (k >= 1) vegPix(q.v, a, b, 0.8); else { R(a, b, 2, 3 + k * 4, C.leaf); R(a - 2, b, 2, 2, C.leaf2); R(a + 2, b, 2, 2, C.leaf2); } } }
+    else signText('空地', px, py - 20);
+  }, () => landSheet(p, i));
+}
+
+/* ---------- 基隆：外國人交易、出貨 ---------- */
+function foreignSheet(who, say) {
+  sheet('貨船交易處・' + who, function (x, y, w) {
+    para(say, x, y - 8 * U, w, 12.5 * U, C.brown, CENTER, false, 18 * U);
+    txt('金幣 ' + store.coins + '　貝殼 ' + store.shells + '　小魚 ' + store.smallFish, x + w / 2, y + 36 * U, 13.5 * U, C.orange, CENTER, true);
+    const rows = [['12 顆貝殼 → 4 金幣', store.shells >= 12, () => { store.shells -= 12; store.coins += 4; }], ['15 隻小魚 → 8 金幣', store.smallFish >= 15, () => { store.smallFish -= 15; store.coins += 8; }],
+      ...SHIP_DEALS.map(d => [d.gn + ' ' + RES[d.give] + ' → ' + d.n + ' ' + RES[d.get], store[d.give] >= d.gn, () => doDeal(d)])];
+    const step = Math.min(48 * U, (Math.min(height - 20, 600 * U) - 182 * U) / rows.length);
+    rows.forEach((r, i) => btn('fd' + i, r[0], x + 14 * U, y + 52 * U + i * step, w - 28 * U, step - 7 * U, () => { if (!r[1]) return toast('數量不夠'); r[2](); persist(); }, r[1] ? 'main' : 'off', 14 * U));
+  });
+}
+
+/* ---------- 貝殼 ---------- */
+const SHELLS = {}; const SHELL_COL = ['#f4a6b4', '#fff4dd', '#c7b2ff', '#ffd95e', '#9fe3c5'];
+function scatterShells(p, x0, y0, w, h, n) { const r = rng(p.length * 31 + 7); SHELLS[p] = Array.from({ length: n }, (_, i) => ({ x: Math.round(x0 + r() * w), y: Math.round(y0 + r() * h), c: i % SHELL_COL.length, at: 0 })); }
+function shellPix(x, y, c) { for (let i = 0; i < 6; i++) R(x - i, y - 6 + i, i * 2 + 1, 1, SHELL_COL[c]); R(x - 3, y, 7, 2, SHELL_COL[c]); for (const a of [-3, 0, 3]) LINE(x, y - 5, x + a, y, C.brown, 1); }
+function pickShell(s) { if (T < s.at) return; s.at = T + 12 + Math.random() * 8; store.shells++; persist0(); sfx('coin'); pops.push({ x: s.x, y: s.y, t: T, s: '貝殼+1' }); }
+
+/* ---------- 生鮮農場（綠島） ---------- */
+let stock = [];
+function freshSheet() {
+  const names = shuffle(FISH.slice(SMALL0, SMALL0 + 40).map(f => f[0])), kinds = shuffle(['櫻花貝', '白玉貝', '紫雲貝', '黃金貝', '薄荷貝', '星砂貝']);
+  stock = [{ n: kinds[0] + ' 12 顆', p: 5, k: 'shells', q: 12 }, { n: kinds[1] + ' 12 顆', p: 5, k: 'shells', q: 12 }, { n: names[0] + ' 15 隻', p: 10, k: 'smallFish', q: 15 }, { n: names[1] + ' 15 隻', p: 10, k: 'smallFish', q: 15 }];
+  stock.forEach(s => s.sold = false);
+  sheet('綠島生鮮農場', function (x, y, w) {
+    txt('今天的貨（每次都不一樣）　金幣 ' + store.coins, x + w / 2, y - 4 * U, 13 * U, C.brown, CENTER, true);
+    txt('背包：貝殼 ' + store.shells + '　小魚 ' + store.smallFish, x + w / 2, y + 18 * U, 13 * U, C.orange, CENTER, true);
+    stock.forEach((s, i) => btn('fr' + i, s.sold ? s.n + '（賣完了）' : s.n + '　' + s.p + ' 金幣', x + 14 * U, y + 38 * U + i * 54 * U, w - 28 * U, 46 * U, () => { if (s.sold) return toast('這份賣完了'); if (store.coins < s.p) return toast('金幣不夠'); store.coins -= s.p; store[s.k] += s.q; s.sold = true; persist(); toast('買到' + s.n); }, s.sold || store.coins < s.p ? 'off' : 'main', 15 * U));
+  }, 420 * U);
+}
+
+/* ---------- 海邊牧場 ---------- */
+const BEASTS = { cow: ['牛', 30, 4], pig: ['豬', 20, 3], chicken: ['雞', 10, 2] };
+function beastPix(k, x, y) {
+  const step = Math.floor(T * 3 + x) % 2;
+  shadowE(x, y, k === 'chicken' ? 7 : 14);
+  if (k === 'cow') { R(x - 13, y - 17, 24, 12, C.white); R(x - 8, y - 17, 8, 6, C.ink); R(x + 3, y - 11, 6, 5, C.ink); R(x + 9, y - 23, 11, 11, C.white); R(x + 13, y - 16, 9, 5, C.pink); R(x + 12, y - 20, 2, 2, C.ink); R(x + 9, y - 26, 2, 3, C.top); R(x + 18, y - 26, 2, 3, C.top); for (const a of [-11, -5, 3, 8]) R(x + a, y - 5, 3, 5 - (step && a % 2 ? 1 : 0), C.brown); }
+  else if (k === 'pig') { E(x - 2, y - 9, 11, 7, '#f4a6b4'); E(x + 9, y - 12, 6, 6, '#f4a6b4'); R(x + 12, y - 12, 5, 4, '#d45a66'); R(x + 9, y - 15, 2, 2, C.ink); R(x + 5, y - 20, 3, 4, '#d45a66'); R(x - 14, y - 12, 3, 2, '#d45a66'); for (const a of [-9, -3, 3, 7]) R(x + a, y - 4, 3, 4, '#d45a66'); }
+  else { E(x, y - 7, 6, 5, C.white); E(x + 4, y - 12, 3, 3, C.white); R(x + 3, y - 17, 3, 3, '#d45a66'); R(x + 7, y - 12, 3, 2, C.orange); R(x + 4, y - 13, 1, 1, C.ink); R(x - 8, y - 10, 3, 4, C.cream2); R(x - 2, y - 2, 1, 3 - step, C.orange); R(x + 2, y - 2, 1, 2 + step, C.orange); }
+}
+function herd() {
+  const out = [];
+  for (const k of Object.keys(BEASTS)) for (let i = 0; i < 1 + Math.min(5, store.ranch[k] || 0); i++) {
+    const n = out.length, x = 272 + (n % 4) * 40 + Math.sin(T * 0.4 + n * 2) * 10, y = 424 + Math.floor(n / 4) * 30 + Math.cos(T * 0.3 + n) * 4;
+    out.push({ k, x, y, own: i > 0, id: k + i });
+  }
+  return out;
+}
+const beastAt = {};
+function ranchSheet() {
+  sheet('牧場倉庫（交易）', function (x, y, w) {
+    txt('金幣 ' + store.coins + '　貝殼 ' + store.shells, x + w / 2, y - 4 * U, 13.5 * U, C.orange, CENTER, true);
+    Object.entries(BEASTS).forEach(([k, b], i) => { const n = store.ranch[k] || 0, ok = store.coins >= b[1] && n < 5; btn('buyb_' + k, '買一隻' + b[0] + '　' + b[1] + ' 金幣（已有 ' + n + '）', x + 14 * U, y + 18 * U + i * 52 * U, w - 28 * U, 44 * U, () => { if (n >= 5) return toast('最多養 5 隻'); if (store.coins < b[1]) return toast('金幣不夠'); store.coins -= b[1]; store.ranch[k] = n + 1; persist(); toast('多了一隻' + b[0] + '！'); }, ok ? 'main' : 'off', 14 * U); });
+    btn('shellsell', '12 顆貝殼 → 4 金幣', x + 14 * U, y + 180 * U, w - 28 * U, 44 * U, () => { if (store.shells < 12) return toast('貝殼不夠'); store.shells -= 12; store.coins += 4; persist(); }, store.shells >= 12 ? 'blue' : 'off', 14 * U);
+    para('自己買的動物每 60 秒可以點一下收成：牛 4、豬 3、雞 2 金幣。', x + 14 * U, y + 236 * U, w - 28 * U, 12.5 * U, C.brown, CENTER, false, 19 * U);
+  }, 410 * U);
+}
+function tendBeast(b) {
+  if (!b.own) return toast('這是農場主人養的' + BEASTS[b.k][0] + '，到倉庫可以買自己的');
+  const left = Math.ceil((beastAt[b.id] || 0) - T);
+  if (left > 0) return toast('照顧好了，' + left + ' 秒後再來');
+  beastAt[b.id] = T + 60; store.coins += BEASTS[b.k][2]; persist(); pops.push({ x: b.x, y: b.y - 20, t: T, s: '金幣+' + BEASTS[b.k][2] });
+}
+
+/* ---------- 綠島燈塔步道小知識 ---------- */
+const GREEN_QA = [
+  ['綠島以前又叫什麼名字？', ['火燒島', '龜山島', '蘭嶼'], '綠島舊稱「火燒島」。'],
+  ['綠島在行政上屬於哪一個縣？', ['臺東縣', '花蓮縣', '屏東縣'], '綠島是臺東縣的一個鄉。'],
+  ['綠島的朝日溫泉有什麼特別？', ['是少見的海底溫泉', '是高山冷泉', '是人工泳池'], '朝日溫泉是世界少見的海水溫泉。'],
+  ['綠島燈塔的興建和什麼事件有關？', ['美國郵輪在附近觸礁', '火山爆發', '舉辦博覽會'], '1937 年胡佛總統號郵輪觸礁，之後興建燈塔。'],
+  ['在綠島潛水看珊瑚時，應該怎麼做？', ['只看不碰', '帶一塊回家', '站在珊瑚上'], '珊瑚很脆弱，踩踏或觸碰都可能傷害牠們。']
+];
+const TRAIL = [[180, 756], [96, 690], [176, 620], [90, 540], [170, 466], [112, 396]];
+const checkAt = [0, 0, 0, 0, 0];
+
+/* ---------- 台南古蹟 ---------- */
+const TN = [
+  ['chikan', '赤崁樓', 'redfort', '', '前身是荷蘭人 1653 年興建的普羅民遮城。', task('quiz', '赤崁樓的故事', { coins: 4, ore: 1 }, 'chikan'), 150, 700],
+  ['anping', '安平古堡', 'bigfort', '', '荷蘭人建造的熱蘭遮城，是臺灣最早的西式城堡之一。', task('slide', '古堡拼圖', { coins: 4, ore: 1 }, 'fort'), 330, 700],
+  ['confu', '臺南孔廟', 'confu', '', '1665 年創建，有「全臺首學」之稱。', task('quiz', '全臺首學', { coins: 4, ore: 1 }, 'confucius'), 150, 560],
+  ['eternal', '億載金城', 'bigfort', '', '清代沈葆楨主持興建的西式砲臺。', task('maze', '城堡尋寶', { coins: 4, ore: 1 }, 'gem'), 330, 560],
+  ['mazu', '大天后宮', 'confu', '', '臺灣歷史悠久的官建媽祖廟。', null, 150, 420],
+  ['hayashi', '林百貨', 'oldshop', '#e8c078', '1932 年開幕的老百貨，保有流籠般的老電梯。', null, 330, 420],
+  ['shennong', '神農街', 'oldshop', '#c9775a', '保留清代風貌的老街，晚上掛燈籠特別美。', null, 150, 280],
+  ['treehouse', '安平樹屋', 'banyan', '', '老倉庫被榕樹盤根包覆，形成特別的景色。', null, 330, 280]
+];
+
+/* ---------- 四座島與新場景的地圖 ---------- */
+const coast = (x, y) => Math.sin(y * 0.047) * 7 + Math.sin(x * 0.061 + 2) * 6 + Math.sin((x + y) * 0.13) * 2;
+const inBox = (x, y, x0, y0, x1, y1, r) => { const dx = Math.max(x0 + r - x, 0, x - x1 + r), dy = Math.max(y0 + r - y, 0, y - y1 + r); return r - Math.hypot(dx, dy) + coast(x, y); };
+/* shade(x,y) 回傳 [顏色, 是否為水] */
+function paintGround(shade) {
+  worldBuf = makeBuf(WW, WH); waterMask = new Uint8Array(WW * WH); g = worldBuf.ctx;
+  const img = g.createImageData(WW, WH), cache = {};
+  for (let y = 0; y < WH; y++) for (let x = 0; x < WW; x++) {
+    const [col, wet] = shade(x, y), c = cache[col] || (cache[col] = rgbOf(col)), o = (y * WW + x) * 4;
+    img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255; if (wet) waterMask[y * WW + x] = 1;
+  }
+  g.putImageData(img, 0, 0);
+}
+const nz = (x, y) => Math.sin(x * 0.071 + y * 0.033) + Math.sin(y * 0.092 - x * 0.028) + Math.sin((x + y) * 0.051);
+const seaCol = (x, y) => [nz(x * 0.7, y * 1.6) > 1.1 ? C.water2 : (y % 13 === 0 && (x + y * 3) % 37 < 9) ? C.water3 : C.water, true];
+const grassCol = (x, y) => [(x * 13 + y * 7) % 97 === 0 ? C.leaf2 : nz(x, y) > 0.6 ? C.grass2 : C.grass, false];
+const sandCol = (x, y) => [(x * 7 + y * 11) % 53 === 0 ? '#c79a62' : nz(x * 1.7, y * 1.3) > 1 ? '#e2bd84' : '#ebca92', false];
+const tileCol = (a, b, w, h) => (x, y) => [(y % h === 0 || (x + (Math.floor(y / h) % 2) * (w >> 1)) % w === 0) ? b : a, false];
+function road(pts, w, col, edge) {
+  for (const [c, d] of [[edge || '#a87648', w + 4], [col || '#d29b60', w]]) for (let i = 0; i < pts.length - 1; i++) {
+    const [a, b] = [pts[i], pts[i + 1]], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4);
+    for (let k = 0; k <= n; k++) E(lerp(a[0], b[0], k / n), lerp(a[1], b[1], k / n), d / 2, d / 2.6, c);
+  }
+}
+function scatterTrees(list) { list.forEach(([x, y], i) => i % 3 ? treePix(x, y, i) : bush(x, y - 6, 15, 12, C.grass3, C.grass2, C.leaf, i + 3)); }
+function palm(x, y) { for (let i = 0; i < 30; i++) R(x + Math.round(Math.sin(i / 14) * 5), y - i, 5, 1, i % 5 ? '#8b5a36' : C.brown); for (const [dx, dy] of [[-18, 4], [18, 4], [-12, -10], [13, -9], [0, -14]]) { LINE(x + 6, y - 30, x + 6 + dx, y - 30 + dy, C.leaf, 3); LINE(x + 6, y - 30, x + 6 + dx * 0.6, y - 33 + dy, C.leaf2, 2); } E(x + 6, y - 29, 3, 3, C.brown); }
+function parkedPlane(x, y, s) { g.save(); g.translate(x, y); g.scale(s || 1, s || 1); vehiclePix('plane', 0, 0, 1); g.restore(); }
+
+const ISLES = {
+  airport: { title: '松山機場', build() {
+    paintGround((x, y) => y < 110 || y > 965 ? grassCol(x, y) : [(x % 40 === 0 || y % 40 === 0) ? '#9a9cab' : '#a9abb9', false]);
+    for (const y of [330, 450]) { R(20, y - 34, 440, 68, '#57627e'); R(20, y - 34, 440, 3, C.cream); R(20, y + 31, 440, 3, C.cream); for (let x = 30; x < 450; x += 30) R(x, y - 2, 18, 4, C.white); }
+    for (const [x, y] of [[40, 700], [440, 700], [40, 860], [440, 860], [40, 180], [440, 180]]) palm(x, y);
+    parkedPlane(90, 560, 1.2); parkedPlane(390, 560, 1.2); building('terminal', 240, 250, '', null); building('ctower', 400, 250, '', null);
+    areaSign(240, 774, '松山機場');
+    return [bspot('tk', '機場售票櫃台', 'booth', '#86aee8', 160, 740, () => boothSheet('air')),
+      bspot('gate', '登機口', 'airport', '', 320, 740, () => board('air')),
+      bspot('snack', '機場商店', 'shop', '', 160, 640, () => go('shop', { id: 'cvs' })),
+      spot('guide', '航班看板', 320, 640, 62, (x, y) => { R(x - 34, y - 46, 68, 34, C.ink); for (let i = 0; i < 4; i++) { R(x - 29, y - 41 + i * 8, 34, 3, '#ffd95e'); R(x + 14, y - 41 + i * 8, 14, 3, '#7fc29b'); } R(x - 2, y - 12, 4, 12, C.stone); }, () => messageBox('航班看板', '國內航班：\n澎湖 12　綠島 12\n基隆 6　台南 10（金幣）\n先到售票櫃台買票，再到登機口。', '知道了', () => {})),
+      bspot('back', '回松山站', 'arch', '', 240, 892, () => enterSub('songshan', 240, 290))];
+  } },
+
+  penghu: { title: '澎湖', isle: true, build() {
+    paintGround((x, y) => {
+      const d = inBox(x, y, 34, 232, 446, 950, 70);
+      if (d < 0) return seaCol(x, y);
+      if (d < 9 || y < 440) return sandCol(x, y);
+      if (inBox(x, y, 70, 470, 410, 700, 60) > 0) return tileCol('#b99a86', '#a08170', 18, 10)(x, y);
+      return grassCol(x, y);
+    });
+    for (let x = 40; x < 446; x += 4) R(x, 232 + coast(x, 232) * -1 - 3, 3, 2, C.foam);
+    road([[240, 940], [240, 700]], 30); road([[240, 470], [240, 320]], 24);
+    for (const [x, y] of [[56, 470], [424, 470], [56, 730], [424, 730], [70, 900], [410, 900], [420, 300], [60, 300]]) palm(x, y);
+    for (let x = 90; x <= 390; x += 100) { R(x, 448, 3, 24, C.brown); lanternPix(x + 1, 450); }
+    stringLights(80, 500, 400); stringLights(80, 704, 400);
+    R(190, 392, 100, 16, '#8f6248'); for (let i = 0; i < 6; i++) R(206, 222 + i * 8, 68, 7, i % 2 ? '#9c6a40' : '#8b5a36');
+    signText('貝殼沙灘', 120, 420); signText('花火廣場', 240, 486);
+    areaSign(240, 808, '澎 湖');
+    scatterShells('penghu', 60, 268, 360, 150, 28);
+    const mat = (id, x, y, col) => spot(id, '野餐墊', x, y, 30, (px, py) => { R(px - 24, py - 20, 48, 26, col); for (let i = -24; i < 24; i += 8) for (let j = -20; j < 6; j += 8) if ((i + j) % 16 === 0) R(px + i, py + j, 8, 6, C.cream); itemPix('cup', px + 15, py - 8, 0.7); itemPix('apple', px - 16, py - 4, 0.7); }, () => { lamb.x = x; lamb.y = y; lamb.sit = true; toast(store.night ? '坐著看煙火，好漂亮～' : '坐下野餐，晚上這裡會放煙火'); });
+    return [spot('sea', '大海釣魚', 240, 236, 40, () => {}, () => go('fishing')),
+      mat('mat1', 140, 590, '#d45a66'), mat('mat2', 340, 590, '#5f83c4'), mat('mat3', 240, 660, '#57977a'),
+      ...airSpots(760)];
+  }, walkers: [[120, 540], [330, 520], [200, 640], [360, 680], [150, 340], [320, 360]] },
+
+  lyudao: { title: '綠島', isle: true, build() {
+    paintGround((x, y) => {
+      const d = inBox(x, y, 30, 232, 450, 950, 70);
+      if (d < 0) return seaCol(x, y);
+      if (d < 9 || y < 340) return sandCol(x, y);
+      return grassCol(x, y);
+    });
+    road([[240, 940], [240, 756], TRAIL[0], ...TRAIL.slice(1)], 20, '#c9a878'); road([[240, 756], [250, 610], [240, 330]], 24);
+    for (const [x, y] of TRAIL.slice(1, 6)) { R(x + 16, y - 18, 3, 18, C.brown); R(x + 9, y - 26, 17, 11, C.cream); R(x + 16, y - 24, 3, 5, C.orange); R(x + 16, y - 18, 3, 2, C.orange); }
+    PLANTS.lyudao = [];
+    plantBlock('lyudao', 270, 492, 76, 48, 'cabbage'); plantBlock('lyudao', 358, 492, 76, 48, 'carrot'); plantBlock('lyudao', 270, 552, 76, 48, 'tomato'); plantBlock('lyudao', 358, 552, 76, 48, 'corn');
+    newFarmers('lyudao', [[308, 530], [396, 590]]);
+    for (let x = 256; x <= 440; x += 16) for (const y of [392, 476]) { R(x, y - 12, 3, 14, '#8b5a36'); if (x < 430) R(x, y - 8, 16, 2, C.top); }
+    scatterTrees([[50, 800], [426, 640], [60, 640], [426, 800], [56, 480], [200, 540], [70, 900], [410, 900], [196, 690]]);
+    for (const [x, y] of [[50, 330], [430, 300]]) palm(x, y);
+    for (let i = 0; i < 6; i++) R(206, 222 + i * 8, 68, 7, i % 2 ? '#9c6a40' : '#8b5a36');
+    signText('海邊沙灘', 360, 262); signText('海邊牧場', 352, 376); signText('燈塔步道 ↑', 132, 738);
+    areaSign(240, 808, '綠 島');
+    scatterShells('lyudao', 60, 262, 360, 72, 22);
+    return [spot('sea', '海邊釣小魚', 240, 236, 40, () => {}, () => go('fishing')),
+      bspot('light', '綠島燈塔', 'lighthouse', '', 112, 396, () => messageBox('綠島燈塔', '走到燈塔了！要在這裡合照嗎？', '合照', () => exhibitPhoto('綠島燈塔', 'lighthouse', '', store.night), ['看海', () => {}])),
+      bspot('ware', '牧場倉庫', 'farm', '', 400, 384, () => ranchSheet()),
+      bspot('fresh', '生鮮農場', 'stall', '#5f83c4', 340, 680, () => freshSheet()),
+      ...airSpots(760)];
+  } },
+
+  keelung: { title: '基隆港', isle: true, build() {
+    paintGround((x, y) => {
+      if (inBox(x, y, 40, 330, 440, 955, 26) < 0 || y < 330) return seaCol(x, y);
+      return tileCol('#8f8c98', '#706d7c', 22, 12)(x, y);
+    });
+    for (let i = 0; i < 6; i++) { const y = 318 - i * 13, w = 190 - i * 18; R(240 - w / 2, y, w, 13, i % 2 ? '#a7a4b0' : '#96939f'); R(240 - w / 2, y + 11, w, 2, '#605c61'); for (let y2 = y; y2 < y + 13; y2++) for (let x = 240 - w / 2; x < 240 + w / 2; x++) waterMask[y2 * WW + Math.round(x)] = 0; }
+    for (const [x, y] of [[80, 190], [400, 170], [70, 290]]) building('ship', x, y, '', null);
+    R(262, 506, 190, 30, C.ink); for (const x of [262, 444]) E(x + 4, 521, 9, 15, C.stone);
+    for (const x of [52, 428]) for (let y = 380; y < 940; y += 110) { R(x - 3, y - 6, 8, 10, C.ink); R(x - 1, y - 9, 4, 4, '#d68a47'); }
+    for (const [x, y] of [[62, 600], [78, 612], [62, 624], [420, 640], [406, 652]]) itemPix('crate', x, y, 1.1);
+    building('crane', 410, 470, '', null); signText('釣魚碼頭', 240, 344); signText('漁港出貨區', 360, 492);
+    areaSign(240, 808, '基隆魚港');
+    return [spot('sea', '石階釣魚', 240, 262, 34, (x, y) => { LINE(x + 16, y - 4, x + 34, y - 30, C.ink, 2); LINE(x + 34, y - 30, x + 38, y + 6, C.foam, 1); }, () => go('fishing')),
+      bspot('cargo', '貨船交易處', 'ship', '', 110, 440, () => foreignSheet('Emma 船長', 'Emma：Hello！你的貨我跟你換金幣。')),
+      npc('fa', '外國商人 Emma', 'foreignA', 110, 520, () => foreignSheet('Emma', 'Emma：Nice shells！我很喜歡貝殼。')),
+      npc('fb', '外國商人 Leo', 'foreignB', 186, 470, () => foreignSheet('Leo', 'Leo：小魚很新鮮，我要帶上船！')),
+      bspot('ship_task', '漁港出貨', 'stall', '#5f83c4', 320, 590, () => go('task', { t: task('sort', '漁獲出貨', { coins: 5 }, { q: '漁獲放左邊，貨箱放右邊', a: ['冰櫃', ['fishIcon']], b: ['貨船', ['crate']] }), back: ['map', {}] })),
+      bspot('market', '基隆魚市場', 'fishmarket', '', 140, 640, () => go('shop', { id: 'fish' })),
+      ...airSpots(760), ...hsrSpots(892)];
+  } },
+
+  tainan: { title: '台南古都', isle: true, build() {
+    paintGround((x, y) => inBox(x, y, 30, 130, 450, 955, 70) < 0 ? seaCol(x, y) : inBox(x, y, 60, 160, 420, 930, 50) < 0 ? grassCol(x, y) : tileCol('#c48a68', '#a96f52', 16, 8)(x, y));
+    road([[240, 940], [240, 180]], 40, '#d9b48c', '#8f6248');
+    for (const y of [704, 564, 424, 284]) road([[150, y], [330, y]], 22, '#d9b48c', '#8f6248');
+    for (const y of [210, 350, 490, 630, 770]) for (const x of [196, 284]) { R(x, y - 16, 2, 18, C.brown); lanternPix(x + 1, y - 10); }
+    scatterTrees([[52, 250], [430, 250], [48, 480], [432, 480], [52, 640], [428, 640], [70, 860], [410, 860], [240, 160]]);
+    for (const x of [72, 408]) for (const y of [350, 500, 780]) house(x, y, '#b4503f');
+    areaSign(240, 744, '台南古都');
+    return [...TN.map(([id, name, style, col, info, t, x, y]) => bspot(id, name, style, col, x, y, () => messageBox(name, info, '合照', () => exhibitPhoto(name, style, col, store.night), t ? ['闖關任務', () => go('task', { t, back: ['map', {}] })] : ['離開', () => {}]))),
+      ...airSpots(850), ...hsrSpots(892)];
+  } },
+
+  beidan: { title: '北淡水', build() { return emptyIsle('beidan', '北淡水', 'r27', C.grass); } },
+  denggong: { title: '鄧公里', build() { return emptyIsle('denggong', '鄧公里', 'r28', C.mint); } },
+
+  dusk: { title: '黃昏市場', build() {
+    paintGround((x, y) => y < 120 || y > 965 ? seaCol(x, y) : tileCol('#d69a62', '#b87d4c', 24, 14)(x, y));
+    for (const y of [330, 480, 630, 790]) stringLights(70, y, 410);
+    g.globalAlpha = 0.14; R(0, 0, WW, WH, '#ff7a3a'); g.globalAlpha = 1;
+    areaSign(240, 808, '黃昏市場');
+    return [bspot('mveg', '蔬菜收購攤', 'stall', '#57977a', 150, 700, () => sellSheet('黃昏市場收購', 1, '老闆：傍晚的行情好，每個多給你 1 金幣！')),
+      bspot('mseed', '種子攤', 'stall', '#d68a47', 330, 700, () => seedSheet()),
+      bspot('mtrade', '雜貨交換攤', 'stall', '#8b6fae', 150, 560, () => tradeSheet('黃昏市場交換', [...WOOD_DEALS, ...ORE_DEALS])),
+      bspot('mfood', '熟食攤', 'booth', '#d45a66', 330, 560, () => go('shop', { id: 'raohe' })),
+      npc('m1', '賣菜阿姨', 'seller', 150, 420, () => toast('阿姨：收攤前都算你便宜！')), npc('m2', '逛市場的學生', 'student', 330, 420, () => toast('學生：下課就來買晚餐～')),
+      stopSpot('r27', 240, 892)];
+  } },
+
+  tkupark: { title: '淡大停車場', build() {
+    paintGround((x, y) => y < 120 || y > 965 ? grassCol(x, y) : [(x % 40 === 0 || y % 40 === 0) ? '#8d8a98' : '#9b98a6', false]);
+    for (const x of [44, 330]) for (let y = 300; y < 700; y += 66) { R(x, y, 106, 3, C.cream); R(x, y, 3, 56, C.cream); if ((x + y) % 4 < 3) { const c = ['#d45a66', '#5f83c4', '#ffd95e', '#57977a'][(y / 66 | 0) % 4]; R(x + 26, y + 20, 56, 20, c); R(x + 40, y + 8, 28, 14, c); R(x + 43, y + 11, 22, 9, '#a8d8ff'); E(x + 38, y + 42, 7, 7, C.ink); E(x + 70, y + 42, 7, 7, C.ink); } }
+    scatterTrees([[40, 230], [440, 230], [40, 800], [440, 800], [120, 190], [360, 190]]);
+    areaSign(240, 808, '淡大停車場');
+    return [bspot('campus', '進入淡江大學校園', 'maingate', '', 240, 300, () => enterSub('tku', 240, 870)), stopSpot('r27', 240, 892)];
+  } },
+
+  xuefu: { title: '學府路口', build() {
+    paintGround((x, y) => y < 120 || y > 965 ? grassCol(x, y) : Math.abs(y - 800) < 46 ? [Math.abs(y - 800) < 2 && x % 30 < 16 ? '#ffd95e' : '#66728f', false] : (x > 150 && x < 330 && y > 300) ? tileCol('#c9a878', '#b08f60', 20, 12)(x, y) : grassCol(x, y));
+    for (let x = 200; x < 284; x += 14) R(x, 756, 8, 88, C.cream);
+    scatterTrees([[50, 300], [430, 300], [60, 440], [420, 440], [50, 580], [430, 580], [100, 700], [380, 700], [120, 250], [360, 250]]);
+    areaSign(240, 700, '學府路口');
+    return [bspot('maingate', '淡江大學大門', 'maingate', '', 240, 420, () => messageBox('淡江大學大門', '要進入校園嗎？', '進去', () => enterSub('tku', 240, 870), ['合照', () => exhibitPhoto('淡大大門', 'maingate', '', store.night)])),
+      bspot('guard', '警衛室', 'guard', '', 340, 540, () => messageBox('警衛伯伯', '同學好！進校園記得注意車子喔。身體不舒服的話，可以到健康中心休息。', '謝謝', () => {})),
+      stopSpot('r28', 240, 892)];
+  } },
+
+  jingsheng: { title: '淡大驚聲大樓', build() {
+    paintGround((x, y) => y < 120 || y > 965 ? grassCol(x, y) : inBox(x, y, 90, 250, 390, 940, 30) > 0 ? tileCol('#d9b48c', '#b88f68', 22, 14)(x, y) : grassCol(x, y));
+    scatterTrees([[50, 300], [430, 300], [60, 460], [420, 460], [50, 620], [430, 620], [60, 780], [420, 780]]);
+    for (const y of [480, 620]) for (const x of [130, 350]) lanternPix(x, y);
+    areaSign(240, 808, '驚聲大樓站');
+    return [bspot('hall', '驚聲大樓', 'jingsheng', '', 240, 420, () => go('task', { t: task('quiz', '健康知識小考', { diamond: 1 }, 'health'), back: ['map', {}] })),
+      bspot('campus', '走進校園', 'arch', '', 150, 620, () => enterSub('tku', 240, 870)),
+      npc('stu', '等公車的同學', 'student', 330, 620, () => toast('同學：紅28 快來了！')),
+      stopSpot('r28', 240, 892)];
+  } }
+};
+function emptyIsle(p, title, route, base) {
+  paintGround((x, y) => inBox(x, y, 40, 140, 440, 955, 80) < 0 ? seaCol(x, y) : inBox(x, y, 52, 152, 428, 943, 70) < 0 ? sandCol(x, y) : [nz(x, y) > 0.6 ? C.grass2 : base === C.mint ? '#7ba06c' : C.grass, false]);
+  road([[240, 940], [240, 250]], 24); for (const y of [704, 574, 444, 314]) road([[174, y], [306, y]], 16);
+  scatterTrees([[70, 260], [410, 260], [66, 500], [414, 500], [70, 760], [410, 760], [180, 200], [300, 200], [120, 860], [360, 860]]);
+  areaSign(240, 808, title);
+  return [...[0, 1, 2, 3, 4, 5, 6, 7].map(i => plotSpot(p, i, i % 2 ? 306 : 174, 704 - Math.floor(i / 2) * 130)), stopSpot(route, 240, 892)];
+}
+for (const p in ISLES) AREAS[p] = { title: ISLES[p].title, isle: !!ISLES[p].isle, hub: 'none', list: AREAS[p] ? AREAS[p].list : [] };
+const buildArea6 = buildArea;
+buildArea = function (p) {
+  if (!ISLES[p]) return buildArea6(p);
+  const main = g, spots = ISLES[p].build();
+  WORLDS[p] = { buf: worldBuf, mask: waterMask, spots, critters: [] };
+  g = main;
+};
+
+/* ---------- 台大醫院：道路、每次不同的傷者與來向 ---------- */
+AREAS.ntuh.deco = () => {
+  const rd = (x, y, w, h) => { R(x, y, w, h, '#66728f'); if (w > h) { for (let i = x + 6; i < x + w - 8; i += 22) R(i, y + h / 2 - 1, 11, 2, '#ffd95e'); R(x, y, w, 2, C.cream); R(x, y + h - 2, w, 2, C.cream); } else { for (let i = y + 6; i < y + h - 8; i += 22) R(x + w / 2 - 1, i, 2, 11, '#ffd95e'); R(x, y, 2, h, C.cream); R(x + w - 2, y, 2, h, C.cream); } };
+  rd(66, 130, 30, 830); rd(384, 130, 30, 830); rd(20, 656, 440, 34);
+  for (let x = 224; x < 258; x += 9) R(x, 656, 5, 34, C.cream);
+  for (const [x, y, c] of [[150, 780, '#b4503f'], [330, 770, '#5f83c4'], [148, 570, '#57977a'], [336, 560, '#d68a47'], [160, 440, '#8b6fae'], [320, 430, '#b4503f'], [170, 290, '#5f83c4'], [312, 280, '#57977a'], [34, 540, '#d68a47'], [446, 520, '#8b6fae']]) house(x, y, c);
+};
+const PATIENTS = [['villager', '阿伯', '哎唷，我的腳扭到了！'], ['resident', '阿姨', '頭好暈喔…'], ['student', '學生', '騎車跌倒了！'], ['seller', '老闆', '手被燙到了！'], ['granny', '阿嬤', '腰閃到了…'], ['farmer', '農夫', '肚子好痛！']];
+const CALLS = [
+  { at: [140, 700], way: [[-30, 672], [140, 672], [214, 672]] },
+  { at: [340, 700], way: [[510, 672], [340, 672], [266, 672]] },
+  { at: [112, 800], way: [[80, 990], [80, 800], [80, 672], [214, 672]] },
+  { at: [368, 480], way: [[400, 80], [400, 480], [400, 672], [266, 672]] },
+  { at: [112, 350], way: [[80, 80], [80, 350], [80, 672], [214, 672]] },
+  { at: [368, 830], way: [[400, 990], [400, 830], [400, 672], [266, 672]] }
+];
+let call = null;
+function nextCall() {
+  const pick = (n, last) => { let k = Math.floor(Math.random() * n); if (k === last) k = (k + 1) % n; return k; };
+  const r = pick(CALLS.length, call ? call.r : -1), who = pick(PATIENTS.length, call ? call.who : -1);
+  call = { r, who, t0: T, siren: 0 };
+}
+function along(way, k) {
+  const L = way.slice(1).map((p, i) => Math.hypot(p[0] - way[i][0], p[1] - way[i][1])); let d = k * L.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < L.length; i++) { if (d <= L[i] || i === L.length - 1) { const u = L[i] ? Math.min(1, d / L[i]) : 1; return [lerp(way[i][0], way[i + 1][0], u), lerp(way[i][1], way[i + 1][1], u), way[i + 1][0] - way[i][0]]; } d -= L[i]; }
+}
+function amb(x, y, dx, flash) { g.save(); g.translate(Math.round(x), Math.round(y)); if (dx < 0) g.scale(-1, 1); ambulancePix(0, 0, flash); g.restore(); }
+function drawCall(cx, cy) {
+  if (!call || T - call.t0 > 24) nextCall();
+  const c = CALLS[call.r], [who, name, cry] = PATIENTS[call.who], t = T - call.t0, flash = Math.floor(T * 4) % 2;
+  let pickIdx = 0; c.way.forEach((p, i) => { if (Math.hypot(p[0] - c.at[0], p[1] - c.at[1]) < Math.hypot(c.way[pickIdx][0] - c.at[0], c.way[pickIdx][1] - c.at[1])) pickIdx = i; });
+  const stop = c.way[pickIdx], toPick = c.way.slice(0, pickIdx + 1), toHosp = c.way.slice(pickIdx), ax = c.at[0] - cx, ay = c.at[1] - cy;
+  if (t < 8) { person(who, ax, ay); signText(t < 4 ? name + '：' + cry : '救護車來了！', ax, ay - 30, C.cream); }
+  if (t > 3 && t < 8) { if (call.siren < 1) { call.siren = 1; sfx('siren'); } const p = along(toPick, Math.min(1, (t - 3) / 4)); amb(p[0] - cx, p[1] - cy + 8, p[2], flash); }
+  else if (t >= 8 && t < 15) { if (call.siren < 2) { call.siren = 2; sfx('siren'); } const p = along(toHosp, (t - 8) / 7); amb(p[0] - cx, p[1] - cy + 8, p[2], flash); }
+  else if (t >= 15 && t < 19) { const end = c.way[c.way.length - 1]; amb(end[0] - cx, end[1] - cy + 8, 240 - end[0], 0); const k = Math.min(1, (t - 15) / 3); person('nurse', lerp(end[0], 232, k) - cx, lerp(662, 640, k) - cy); if (k < 1) person(who, lerp(end[0], 248, k) - cx, lerp(664, 640, k) - cy); signText(name + '送進醫院了', 240 - cx, 690 - cy, C.cream); }
+}
+
+/* ---------- 世界上的動態物件、夜晚與煙火 ---------- */
+function glow(x, y, r, col) { g.globalCompositeOperation = 'lighter'; for (let i = 3; i > 0; i--) { g.globalAlpha = 0.07; E(x, y, r * i / 3, r * i / 3 * 0.8, col || '#ffb347'); } g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
+function dark(a) { g.globalAlpha = a; R(0, 0, vw, vh, '#0e1540'); g.globalAlpha = 1; }
+function fireworks() {
+  for (let i = 0; i < 4; i++) {
+    const k = ((T + i * 0.9) % 2.6) / 2.6, seed = Math.floor((T + i * 0.9) / 2.6) * 7 + i * 13;
+    const x = 14 + (seed * 37) % Math.max(20, vw - 28), y = 30 + (seed * 17) % Math.max(20, vh * 0.3), col = ['#ff9aa8', '#ffd95e', '#a8d8ff', '#b6f0c2', '#e0b8ff'][seed % 5];
+    if (k < 0.3) { const u = k / 0.3; R(x, lerp(y + 50, y, u), 1, 4, col); continue; }
+    const u = (k - 0.3) / 0.7, rad = 8 + Math.sqrt(u) * 24;
+    g.globalAlpha = 1 - u * u;
+    for (let a = 0; a < 16; a++) { const q = a * PI / 8; R(x + Math.cos(q) * rad, y + Math.sin(q) * rad + u * u * 9, 2, 2, col); R(x + Math.cos(q) * rad * 0.6, y + Math.sin(q) * rad * 0.6 + u * u * 6, 1, 1, C.white); }
+    g.globalAlpha = 1; if (u < 0.35) glow(x, y, 26, col);
+  }
+}
+const walkers = {};
+function drawWalkers(p, cx, cy) {
+  const w = walkers[p] || (walkers[p] = ISLES[p].walkers.map((q, i) => ({ x: q[0], y: q[1], tx: q[0], ty: q[1], home: q, who: ['student', 'resident', 'villager', 'seller', 'foreignA', 'foreignB'][i % 6] })));
+  for (const n of w) {
+    const dx = n.tx - n.x, dy = n.ty - n.y, L = Math.hypot(dx, dy);
+    if (L < 2) { if (Math.random() < 0.01) { n.tx = n.home[0] + (Math.random() - 0.5) * 120; n.ty = n.home[1] + (Math.random() - 0.5) * 70; } }
+    else { n.x += dx / L * 20 * DT; n.y += dy / L * 20 * DT; }
+    person(n.who, n.x - cx, n.y - cy);
+  }
+}
+const drawWorld6 = drawWorld;
+drawWorld = function (cx, cy) {
+  drawWorld6(cx, cy);
+  const p = store.place;
+  for (const q of PLANTS[p] || []) { const x = q.x - cx, y = q.y - cy; if (x < -9 || y < -9 || x > vw + 9 || y > vh + 9) continue; if (T >= q.at) vegPix(q.veg, x, y, 0.75); else { R(x, y, 2, 3, C.leaf); R(x - 2, y, 2, 2, C.leaf2); R(x + 2, y, 2, 2, C.leaf2); } }
+  for (const f of FARMERS[p] || []) person(f.who, f.x - cx, f.y - cy);
+  for (const s of SHELLS[p] || []) if (T >= s.at) { shellPix(s.x - cx, s.y - cy, s.c); if (Math.sin(T * 3 + s.x) > 0.85) R(s.x - cx + 4, s.y - cy - 8, 2, 2, C.white); }
+  if (p === 'lyudao') for (const b of herd()) { beastPix(b.k, b.x - cx, b.y - cy); if (b.own && T >= (beastAt[b.id] || 0)) itemPix('star', b.x - cx, b.y - cy - 32, 0.5); }
+  if (ISLES[p] && ISLES[p].walkers) drawWalkers(p, cx, cy);
+  if (p === 'airport') for (let i = 0; i < 2; i++) { const u = (T * 0.07 + i * 0.5) % 1, y = i ? 450 : 330, lift = u > 0.6 ? (u - 0.6) * 220 : 0; parkedPlane(Math.round((i ? 1 - u : u) * 620 - 70 - cx), Math.round(y - lift - cy), 1.1); }
+  if (p === 'keelung') for (let i = 0; i < 6; i++) { const x = 266 + (i * 33 + T * 18) % 180; itemPix('crate', x - cx, 514 - cy, 0.9); }
+  if (p === 'ntuh') drawCall(cx, cy);
+  if (lamb.sit && p === 'penghu') { itemPix('cup', lamb.x - cx + 14, lamb.y - cy - 4, 0.9); itemPix('apple', lamb.x - cx - 14, lamb.y - cy - 2, 0.9); }
+  if (store.night) {
+    dark(0.48);
+    for (const s of SPOTS) { const x = s.x - cx, y = s.y - cy; if (x > -40 && x < vw + 40 && y > -20 && y < vh + 60) glow(x, y - 20, 30); }
+    glow(lamb.x - cx, lamb.y - cy - 8, 26, '#ffe38a');
+    for (let i = 0; i < 16; i++) { const x = (i * 83 + Math.sin(T * 0.7 + i) * 14) % vw, y = (i * 131 + Math.cos(T * 0.5 + i * 2) * 10) % vh; if (Math.sin(T * 2 + i * 1.7) > 0) R(x, y, 2, 2, '#fff3a8'); }
+    if (p === 'penghu') fireworks();
+  }
+  for (const q of pops) { const k = T - q.t; signText(q.s, q.x - cx, q.y - cy - 12 - k * 14, C.cream); }
+  pops = pops.filter(q => T - q.t < 0.9);
+};
+
+/* 走到哪裡發生的事 */
+const mapUpdate6 = SCENES.map.update;
+SCENES.map.update = function () {
+  mapUpdate6.call(this);
+  const p = store.place;
+  if (lamb.moving) lamb.sit = false;
+  if (FARMERS[p]) stepFarmers(p);
+  for (const s of SHELLS[p] || []) if (Math.hypot(s.x - lamb.x, s.y - lamb.y) < 9) pickShell(s);
+  if (p === 'lyudao' && lamb.moving && !lamb.target && !modal) for (let i = 1; i < 6; i++) if (T > checkAt[i - 1] && Math.hypot(TRAIL[i][0] - lamb.x, TRAIL[i][1] - lamb.y) < 18) {
+    checkAt[i - 1] = T + 90; held = { l: false, r: false, u: false, d: false }; pointers = {};
+    askQuiz(GREEN_QA[i - 1], '綠島小知識 ' + i + '/5（答對 +5 金幣）', ok => { if (ok) { store.coins += 5; persist(); toast('答對了！金幣 +5'); } });
+    break;
+  }
+};
+
+/* ---------- 地圖介面：點蔬菜、貝殼、動物；日夜切換 ---------- */
+function nightBtn(x, y, w) { btn('night', store.night ? '夜晚' : '白天', x, y, w, 30 * U, () => { store.night = !store.night; persist(); toast(store.night ? '天黑了，點燈囉' : '天亮了'); }, store.night ? 'blue' : 'soft', 12 * U); }
+const mapUi6 = SCENES.map.ui;
+SCENES.map.ui = function () {
+  mapUi6.call(this);
+  if (modal) return;
+  const p = store.place, c = cam(), low = [];
+  const tap = (id, x, y, r, fn) => { const sx = (x - c.x) * PX, sy = (y - c.y) * PX; if (sx > 0 && sx < width && sy > 0 && sy < height) low.push({ id, x: sx - r * PX, y: sy - r * PX, w: r * 2 * PX, h: r * 2 * PX, fn }); };
+  (PLANTS[p] || []).forEach((q, i) => { if (T >= q.at) tap('veg' + i, q.x, q.y, 8, () => harvest(q, true)); });
+  (SHELLS[p] || []).forEach((s, i) => { if (T >= s.at) tap('shell' + i, s.x, s.y - 2, 10, () => pickShell(s)); });
+  if (p === 'lyudao') herd().forEach(b => tap('beast_' + b.id, b.x, b.y - 10, 13, () => tendBeast(b)));
+  buttons.unshift(...low);
+  nightBtn(226 * U, 100 * U, 58 * U);
+  if (p === 'cailiao' || p === 'lyudao') { pbox(width - 170 * U, 140 * U, 160 * U, 28 * U, C.cream); txt('倉庫蔬菜 ' + Object.values(store.barn).reduce((a, b) => a + b, 0), width - 90 * U, 154 * U, 12 * U, C.ink, CENTER, true); }
+  if (p === 'penghu' || p === 'lyudao') { pbox(width - 130 * U, p === 'lyudao' ? 172 * U : 140 * U, 120 * U, 28 * U, C.cream); txt('貝殼 ' + store.shells, width - 70 * U, p === 'lyudao' ? 186 * U : 154 * U, 12 * U, C.ink, CENTER, true); }
+};
+const titleUi6 = SCENES.title.ui;
+SCENES.title.ui = function () { titleUi6.call(this); if (!modal) nightBtn(10 * U, 10 * U, 72 * U); };
+for (const k of ['title', 'amuse', 'pray', 'shop', 'ride', 'ring', 'balloon', 'stall', 'travel']) {
+  const sc = SCENES[k]; if (!sc || !sc.paint) continue;
+  const paint0 = sc.paint;
+  sc.paint = function () { paint0.call(this); if (store.night) { dark(k === 'title' ? 0.34 : 0.3); for (let i = 0; i < 18; i++) if (Math.sin(T * 2 + i) > -0.2) R((i * 61) % vw, (i * 29) % Math.max(20, vh * 0.14), 1, 1, C.white); glow(vw / 2, vh * 0.55, vw * 0.4); } };
+}
+
+/* ---------- 魚類：澎湖大魚、綠島小魚 ---------- */
+const BIG0 = FISH.length;
+'黑鮪魚 黃鰭鮪 大目鮪 長鰭鮪 雨傘旗魚 黑皮旗魚 白皮旗魚 劍旗魚 土魠魚 紅魽 青甘鰺 牛港鰺 龍膽石斑 青石斑 紅條石斑 海鱺 午仔魚 嘉鱲 黑鯛 大金梭魚 紅笛鯛 青衣魚 馬頭魚 白鯧 黑鯧 大黃魚 烏魚 虱目魚王 大海鰱 川紋笛鯛'.split(' ').forEach((n, i) => FISH.push([n, ['#5f83c4', '#e8c078', '#8f8aa8', '#c9775a', '#66728f', '#ff8a6a', '#8fd3a4', '#cfd8e8', '#b98560', '#d45a66'][(i * 3 + Math.floor(i / 10)) % 10], 10 + (i * 8) % 21]));
+const SMALL0 = FISH.length;
+'小丑魚 藍雀鯛 霓虹雀鯛 三點雀鯛 豆娘魚 蝴蝶魚 人字蝶魚 月斑蝶魚 揚旛蝶魚 角蝶魚 小蓋刺魚 金花鱸 紫花鱸 隆頭魚 魚醫生 小鸚哥魚 藍倒吊 黃高鰭吊 天竺鯛 金鱗魚 石狗公 蝦虎魚 鳚魚 小海馬 海龍 箱魨 小河魨 尖嘴魨 單棘魨 小鱗魨 小飛魚 沙梭 丁香魚 鯷魚 竹筴魚 小鯖魚 秋刀魚 雙鋸魚 燕魚寶寶 炮彈魚寶寶'.split(' ').forEach((n, i) => FISH.push([n, ['#ff9a4a', '#5f9cff', '#7fe0d0', '#ffd95e', '#c7b2ff', '#ff9ecb', '#9fe3c5', '#ff7a7a', '#f3dcae', '#a8d8ff'][(i * 7 + Math.floor(i / 10)) % 10], 10 + (i * 4) % 11]));
+const fishSprite6 = fishSprite;
+fishSprite = function (i) {
+  if (i < BIG0 || fishCache[i]) return fishSprite6(i);
+  const main = g, b = makeBuf(44, 32); g = b.ctx;
+  const col = FISH[i][1], big = i < SMALL0, n = big ? i - BIG0 : i - SMALL0, kind = n % 5;
+  const rx = big ? [15, 13, 14, 16, 12][kind] : [9, 11, 8, 12, 10][kind], ry = big ? [8, 10, 7, 6, 11][kind] : [7, 9, 6, 5, 8][kind], cx = 23;
+  for (let d = 0; d < (big ? 9 : 7); d++) R(cx - rx - 6 + d, 16 - (big ? 9 : 7) + d, 1, ((big ? 9 : 7) - d) * 2 + 1, col);
+  E(cx, 16, rx, ry, col); TRI(cx, 16 - ry - 4, big ? 6 : 4, 5, col);
+  if (big && n >= 4 && n < 8) { R(cx + rx - 1, 15, 8, 2, '#4a2c35'); TRI(cx - 2, 2, 8, 10, col); }
+  g.globalAlpha = 0.5; E(cx, 16 + ry * 0.45, rx * 0.65, Math.max(1, ry * 0.3), '#ffffff'); g.globalAlpha = 1;
+  const pat = Math.floor(n / 5) % 4, ink = ['#ffffff', '#4a2c35', '#ffd95e', '#46567a'][Math.floor(n / 3) % 4];
+  g.globalAlpha = 0.75;
+  if (pat === 1) for (const a of [-5, 1]) R(cx + a, 16 - ry + 2, 2, ry * 2 - 3, ink);
+  if (pat === 2) for (const [a, c] of [[-6, -2], [-1, 2], [-3, -4], [2, -1]]) R(cx + a, 16 + c, 2, 2, ink);
+  if (pat === 3) R(cx - rx + 3, 16, rx * 2 - 6, 2, ink);
+  g.globalAlpha = 1;
+  E(cx + rx - 5, 13, 3, 3, '#ffffff'); R(cx + rx - 5, 12, 3, 3, '#46324f'); R(cx + rx - 4, 12, 1, 1, '#ffffff'); R(cx + rx - 4, 19, 3, 2, '#f48ba0');
+  g = main;
+  const o = makeBuf(46, 34);
+  for (const [dx, dy] of [[0, 1], [2, 1], [1, 0], [1, 2]]) o.ctx.drawImage(b.cv, dx, dy);
+  o.ctx.globalCompositeOperation = 'source-in'; o.ctx.fillStyle = '#4a2c35'; o.ctx.fillRect(0, 0, 46, 34);
+  o.ctx.globalCompositeOperation = 'source-over'; o.ctx.drawImage(b.cv, 1, 1);
+  return fishCache[i] = o.cv;
+};
+function fishShadow(id) { return id >= SMALL0 ? 6 + (FISH[id][2] - 10) * 0.25 : id >= BIG0 ? 13 + (FISH[id][2] - 10) * 0.45 : 6 + Math.min(10, FISH[id][2]) * 1.6; }
+function fishPool() { return store.place === 'penghu' ? [BIG0, SMALL0 - BIG0] : store.place === 'lyudao' ? [SMALL0, FISH.length - SMALL0] : store.place === 'keelung' ? [BIG0 - 4, 4] : null; }
+function poolPick() { const [a, n] = fishPool(); return a + Math.floor(Math.min(Math.random(), Math.random() * 1.6) * n); }
+const fishNew6 = SCENES.fishing.newFish;
+SCENES.fishing.newFish = function (i) { const f = fishNew6.call(this, i); if (fishPool()) { f.id = poolPick(); f.v = 0.06 + Math.random() * 0.08; } return f; };
+const fishUpdate6 = SCENES.fishing.update;
+SCENES.fishing.update = function () { fishUpdate6.call(this); if (S.jump && !S.jump.z && fishPool()) { S.jump.id = poolPick(); S.jump.z = 1; } };
+let fishTab = 0;
+fishSheet = function () {
+  const tabs = [['解憂', 0, BIG0 - 4], ['基隆', BIG0 - 4, 4], ['澎湖', BIG0, SMALL0 - BIG0], ['綠島', SMALL0, FISH.length - SMALL0]];
+  const here = { keelung: 1, penghu: 2, lyudao: 3 }[store.place]; if (here !== undefined) fishTab = here;
+  sheet('魚類收藏 ' + store.fish.length + ' / ' + FISH.length, function (x, y, w, h) {
+    const bw = w / 4;
+    tabs.forEach((t, i) => btn('tab' + i, t[0] + ' ' + store.fish.filter(f => f >= t[1] && f < t[1] + t[2]).length + '/' + t[2], x + i * bw + 2, y - 8 * U, bw - 4, 30 * U, () => { fishTab = i; this.page = 0; }, i === fishTab ? 'blue' : 'soft', 11.5 * U));
+    const [, start, count] = tabs[fishTab], cols = width > height ? 5 : 3, rows = Math.max(2, Math.floor((h - 66 * U) / (88 * U))), per = cols * rows, st = pager(this, count, per, x, y + h - 30 * U, w);
+    const cw = w / cols, ch = (h - 66 * U) / rows;
+    for (let k = 0; k < per && st + k < count; k++) {
+      const i = start + st + k, f = FISH[i], cx = x + (k % cols) * cw, cy = y + 28 * U + Math.floor(k / cols) * ch, has = store.fish.includes(i);
+      pbox(cx + 2, cy + 2, cw - 4, ch - 4, has ? '#dce9e4' : '#efe3c8');
+      if (has) drawFish(i, cx + cw / 2, cy + ch * 0.36, Math.min(ch * 0.46, cw * 0.55)); else txt('？', cx + cw / 2, cy + ch * 0.36, 22 * U, '#b8a585', CENTER, true);
+      txt(has ? f[0] : '未發現', cx + cw / 2, cy + ch * 0.68, Math.min(12 * U, cw / 7), C.ink, CENTER, true);
+      txt(f[2] + ' 金幣', cx + cw / 2, cy + ch * 0.85, 10.5 * U, C.orange, CENTER, true);
+    }
+  }, 640 * U);
+};
+
+/* ---------- 台大醫院：每層樓都不一樣 ---------- */
+const HOSP_LOOK = [['#dce9e4', '#cfd8e8', '#e8eef4'], ['#d5e4f4', '#e6ddc8', '#cfc4a8'], ['#f7dbe0', '#f1cfc8', '#f9e2dc'], ['#fff0b8', '#b9d9b0', '#a3c99a'], ['#e4dcf0', '#cdbfa8', '#b9a98f'], ['#d8efe6', '#b7c9d6', '#cfdde8']];
+function medShelf(x, y) { R(x - 22, y - 46, 44, 46, C.brown); R(x - 20, y - 44, 40, 42, C.cream); for (let r = 0; r < 3; r++) { for (let i = 0; i < 4; i++) { R(x - 17 + i * 10, y - 40 + r * 14, 7, 9, ['#d45a66', '#5f83c4', '#57977a', '#d68a47'][(i + r) % 4]); R(x - 15 + i * 10, y - 37 + r * 14, 3, 3, C.white); } R(x - 20, y - 30 + r * 14, 40, 2, C.brown); } }
+function eyeChart(x, y) { R(x - 14, y - 48, 28, 40, C.brown); R(x - 12, y - 46, 24, 36, C.white); for (let r = 0; r < 4; r++) for (let i = 0; i <= r; i++) R(x - r * 3 + i * 6 - 2, y - 43 + r * 9, 5 - r, 5 - r, C.ink); }
+function curtain(x, y) { R(x - 24, y - 46, 48, 3, C.stone); for (let i = 0; i < 8; i++) R(x - 22 + i * 6, y - 43, 5, 43, i % 2 ? '#86aee8' : '#a8d8ff'); }
+function crib(x, y) { shadowE(x, y, 18); for (let i = -18; i <= 18; i += 6) R(x + i, y - 20, 2, 18, '#d9a66c'); R(x - 19, y - 22, 40, 3, C.brown); R(x - 19, y - 5, 40, 3, C.brown); E(x, y - 14, 8, 5, '#f4a6b4'); E(x - 6, y - 20, 4, 4, '#ffdcc4'); }
+function toys(x, y) { for (const [a, c, b] of [[-14, '#d45a66', 0], [0, '#5f83c4', 1], [13, '#57977a', 2]]) { const by = y - 40 - Math.sin(T * 2 + b) * 3; E(x + a, by, 6, 7, c); LINE(x + a, by + 7, x, y - 10, C.stone, 1); } R(x - 12, y - 10, 10, 10, '#ffd95e'); R(x + 2, y - 8, 9, 8, '#8b6fae'); }
+function ivStand(x, y) { R(x - 1, y - 46, 2, 46, C.stone); R(x - 7, y - 46, 14, 2, C.stone); R(x - 8, y - 42, 7, 12, '#a8d8ff'); LINE(x - 5, y - 30, x + 6, y - 14, C.stone, 1); R(x - 8, y - 2, 16, 2, C.ink); }
+function scalePix(x, y) { shadowE(x, y, 14); R(x - 14, y - 6, 28, 6, C.stone); R(x - 2, y - 40, 4, 34, '#8f8aa8'); R(x - 12, y - 48, 24, 12, C.white); R(x - 1, y - 46, 2, 7, C.pink); }
+function treadmill(x, y) { shadowE(x, y, 24); R(x - 22, y - 8, 42, 8, C.ink); for (let i = 0; i < 40; i += 8) R(x - 21 + (i + T * 20) % 40, y - 6, 3, 3, C.stone); LINE(x + 18, y - 8, x + 22, y - 34, '#5f83c4', 3); R(x + 14, y - 40, 14, 8, '#5f83c4'); }
+const roomObjects6 = roomObjects;
+roomObjects = function (room, floor) {
+  const list = roomObjects6(room, floor);
+  if (room !== 'hosp') return list;
+  const [lift, staff, doc, bed, seat] = list, deco = (id, name, x, y, art, say) => ({ id, name, x, y, art, act: () => toast(say) });
+  return [
+    [lift, staff, seat, deco('med', '藥品櫃', 0.45, 0.04, medShelf, '藥品要照醫師和藥師的指示使用。'), deco('num', '叫號機', 0.14, 0.72, (x, y) => { R(x - 10, y - 30, 20, 30, '#5f83c4'); R(x - 7, y - 27, 14, 9, C.ink); R(x - 4, y - 25, 8, 5, '#ffd95e'); }, '叮咚！現在號碼 ' + (1 + Math.floor(T / 8) % 99))],
+    [lift, staff, doc, deco('eye', '視力表', 0.45, 0.04, eyeChart, '看得到最下面那一排嗎？'), deco('cur', '診間布簾', 0.18, 0.74, curtain, '看診時拉上布簾，保護隱私。'), seat],
+    [lift, staff, doc, deco('crib', '嬰兒床', 0.2, 0.66, crib, '寶寶睡得好香。'), deco('fl', '衛教花台', 0.46, 0.05, (x, y) => { R(x - 14, y - 14, 28, 14, '#c46a55'); for (let i = -12; i < 14; i += 8) { R(x + i, y - 24, 2, 10, C.leaf); E(x + i + 1, y - 26, 4, 4, i % 16 ? '#f4a6b4' : '#ffd95e'); } }, '月經不規律或很不舒服，可以來婦產科問醫師。'), seat],
+    [lift, staff, deco('toy', '玩具區', 0.46, 0.58, toys, '氣球飄呀飄～'), bed, deco('kid', '小朋友', 0.8, 0.7, (x, y) => person('student', x, y, 1.2), '小朋友：陪我玩積木！'), seat],
+    [lift, staff, bed, { ...bed, id: 'bed2', x: 0.8, y: 0.64 }, deco('iv', '點滴架', 0.45, 0.6, ivStand, '點滴快滴完時要通知護理師。'), seat],
+    [lift, staff, doc, deco('scale', '身高體重機', 0.2, 0.68, scalePix, '健康比數字更重要。'), deco('run', '跑步機', 0.54, 0.74, treadmill, '量力而為，喘不過氣就休息。'), deco('eye2', '血壓站', 0.46, 0.05, eyeChart, '量血壓前先坐著休息一下。')]
+  ][floor];
+};
+const indoorPaint6 = SCENES.indoor.paint;
+SCENES.indoor.paint = function () {
+  if (S.room === 'hosp') { const k = HOSP_LOOK[S.floor]; Object.assign(ROOMS.hosp, { wall: k[0], floor: k[1], plank: k[2] }); }
+  indoorPaint6.call(this);
+};
+
+/* ---------- 全部地區地圖 ---------- */
+const MAPS = [
+  ['台灣全圖', [['基隆港', 0.72, 0.07, 'keelung', '台北車站搭高鐵，或松山機場搭飛機'], ['淡水', 0.42, 0.09, 'tamsui', '搭捷運到淡水站'], ['台北市區', 0.6, 0.19, 'main', '搭捷運；看「台北捷運」分頁'], ['松山機場', 0.82, 0.28, 'airport', '捷運松山站裡走到上方'], ['解憂山', 0.45, 0.33, 'mt', '遊戲起點'], ['淡江之城', 0.2, 0.22, 'city', '解憂山頂小木屋買船票'], ['澎湖', 0.14, 0.58, 'penghu', '松山機場搭飛機'], ['台南古都', 0.36, 0.72, 'tainan', '高鐵或飛機'], ['綠島', 0.82, 0.76, 'lyudao', '松山機場搭飛機']]],
+  ['台北捷運', [['淡水站', 0.16, 0.08, 'tamsui'], ['士林站', 0.3, 0.2, 'shilin'], ['兒童新樂園', 0.74, 0.12, 'kidland'], ['菜寮站', 0.16, 0.38, 'cailiao'], ['台北車站', 0.46, 0.38, 'main'], ['松山站', 0.78, 0.38, 'songshan'], ['松山機場', 0.82, 0.23, 'airport'], ['行天宮站', 0.52, 0.27, 'xingtian'], ['板橋站', 0.16, 0.58, 'banqiao'], ['台大醫院站', 0.46, 0.53, 'ntuh'], ['大安站', 0.7, 0.66, 'daan'], ['動物園站', 0.7, 0.8, 'zoo'], ['動物園深處', 0.7, 0.93, 'zoo2'], ['淡江之城', 0.22, 0.8, 'city'], ['村莊樹林', 0.22, 0.93, 'forest']]],
+  ['淡水公車', [['淡水站', 0.5, 0.06, 'tamsui'], ['紅27 北淡水', 0.25, 0.27, 'beidan'], ['黃昏市場', 0.25, 0.49, 'dusk'], ['淡大停車場', 0.25, 0.71, 'tkupark'], ['紅28 鄧公里', 0.75, 0.27, 'denggong'], ['學府路口', 0.75, 0.49, 'xuefu'], ['驚聲大樓', 0.75, 0.71, 'jingsheng'], ['淡江大學校園', 0.5, 0.92, 'tku']]]
+];
+const LINKS = [[], [[0, 1], [1, 4], [3, 4], [4, 5], [5, 6], [1, 7], [1, 2], [8, 4], [4, 9], [9, 10], [10, 11], [11, 12], [13, 14]], [[0, 1], [1, 2], [2, 3], [3, 7], [0, 4], [4, 5], [5, 6], [6, 7]]];
+let mapTab = 0;
+function worldMapSheet() {
+  sheet('全部地區地圖', function (x, y, w, h) {
+    const bw = w / 3, H = h - 34 * U, top = y + 26 * U;
+    MAPS.forEach((m, i) => btn('mt' + i, m[0], x + i * bw + 2, y - 10 * U, bw - 4, 30 * U, () => mapTab = i, i === mapTab ? 'blue' : 'soft', 12.5 * U));
+    pbox(x, top, w, H, '#a9c6cc');
+    const P = n => [x + 6 * U + n[1] * (w - 12 * U), top + 10 * U + n[2] * (H - 26 * U)], nodes = MAPS[mapTab][1];
+    if (mapTab === 0) { fill('#8fbf7a'); noStroke(); beginShape(); for (const [a, b] of [[0.6, 0.02], [0.82, 0.1], [0.84, 0.3], [0.76, 0.55], [0.62, 0.82], [0.5, 0.96], [0.38, 0.84], [0.26, 0.66], [0.32, 0.4], [0.46, 0.14]]) vertex(x + a * w, top + b * H); endShape(CLOSE); for (const [a, b] of [[0.14, 0.58], [0.82, 0.76], [0.2, 0.22]]) ellipse(x + a * w, top + b * H, w * 0.18, H * 0.09); }
+    stroke(C.path); strokeWeight(4 * U); for (const [a, b] of LINKS[mapTab]) line(...P(nodes[a]), ...P(nodes[b])); noStroke();
+    const nw = Math.min(w * 0.3, 130 * U);
+    for (const n of nodes) {
+      const [px, py] = P(n), here = store.place === n[3];
+      btn('wm_' + n[3], (here ? '★' : '') + n[0], constrain(px - nw / 2, x + 2, x + w - nw - 2), py - 13 * U, nw, 26 * U, () => toast(here ? '你現在在這裡' : n[4] || (mapTab === 2 ? '淡水站搭公車' : n[3] === 'city' ? '解憂山頂買船票' : '搭捷運或從附近入口走過去')), here ? 'blue' : 'soft', 11.5 * U);
+    }
+  }, 660 * U);
+}
+lambMenu = function () {
+  sheet('小羊的口袋', (x, y, w) => {
+    [['全部地區地圖', () => { mapTab = BUS.r27.stops.concat(BUS.r28.stops).some(s => s[0] === store.place && s[0] !== 'tamsui') ? 2 : MAPS[1][1].some(n => n[3] === store.place) ? 1 : 0; worldMapSheet(); }], ['更改稱號', titleSheet], ['相簿', albumSheet], ['相機', () => { modal = null; go('camera'); }], ['魚類收藏', fishSheet]].forEach((it, i) =>
+      btn('m' + i, it[0], x + 20 * U, y + i * 56 * U, w - 40 * U, 46 * U, it[1], i % 2 ? 'blue' : 'main'));
+  }, 430 * U);
+};
+
+HELP.push(
+  ['機場與島嶼', '捷運松山站上方可以走進松山機場，先在售票櫃台買票，再到登機口。可以飛到澎湖、綠島、基隆、台南。'],
+  ['公車與蓋建築', '淡水站有紅27、紅28公車。北淡水和鄧公里的空地可以蓋建築或種田。'],
+  ['收成與日夜', '菜寮和綠島的蔬菜點一下就收成，貝殼點一下或走過去就撿到。地圖上方的按鈕可以切換白天和夜晚，澎湖夜晚有煙火。']
 );
 
 /* ================= 卡片圖片（直接寫在程式裡，不需要 assets 資料夾）=================
